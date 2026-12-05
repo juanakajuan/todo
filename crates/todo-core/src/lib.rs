@@ -6,7 +6,7 @@ use uuid::Uuid;
 #[serde(transparent)]
 pub struct TaskId(pub Uuid);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ListId(pub Uuid);
 
@@ -49,9 +49,23 @@ impl Task {
         }
     }
 
-    /// Keeps whichever version was written last.
+    /// Keeps whichever version was written last. Equal timestamps fall back to a
+    /// total order over the other fields so merge(a, b) == merge(b, a) and replicas converge.
     pub fn merge(self, other: Task) -> Task {
-        if other.updated_at > self.updated_at { other } else { self }
+        if self.tiebreak_key() >= other.tiebreak_key() { self } else { other }
+    }
+
+    fn tiebreak_key(&self) -> impl Ord + '_ {
+        (
+            self.updated_at,
+            self.deleted,
+            self.done,
+            self.priority,
+            &self.title,
+            &self.notes,
+            self.due,
+            self.list_id,
+        )
     }
 }
 
@@ -68,6 +82,16 @@ mod tests {
         newer.updated_at = old.updated_at + chrono::Duration::seconds(1);
         assert_eq!(old.clone().merge(newer.clone()).title, "new");
         assert_eq!(newer.merge(old).title, "new");
+    }
+
+    #[test]
+    fn merge_is_commutative_on_equal_timestamps() {
+        let a = Task::new(ListId(Uuid::new_v4()), "a");
+        let mut b = a.clone();
+        b.title = "b".into();
+        b.done = true;
+        assert_eq!(a.updated_at, b.updated_at);
+        assert_eq!(a.clone().merge(b.clone()), b.merge(a));
     }
 
     #[test]
