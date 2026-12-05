@@ -37,7 +37,7 @@ fn app(db: Db) -> Router {
 }
 
 /// The server has no auth: Tailscale decides who can reach it. So it may only
-/// listen on loopback or a Tailscale address (100.64.0.0/10, fd7a:115c:a1e0::/48).
+/// listen on loopback or a Tailscale address (100.64.0.0/10, `fd7a:115c:a1e0::/48`).
 fn reachable_only_by_tailnet(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
