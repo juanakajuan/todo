@@ -7,20 +7,40 @@ use std::{
 };
 
 use gpui::{
-    App, Application, AsyncApp, Bounds, Context, WeakEntity, Window, WindowBounds, WindowOptions,
-    div, prelude::*, px, size,
+    App, Application, AsyncApp, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding,
+    WeakEntity, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
 };
+use input::{InputEvent, TextInput};
 use theme::{ActiveTheme, Theme};
-use todo_core::{Task, TaskId};
+use todo_core::{INBOX, Task, TaskId};
 use todo_store::Store;
 
 const SYNC_INTERVAL: Duration = Duration::from_secs(30);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 
+actions!(todo, [FocusAdd]);
+
+/// The context a keystroke is dispatched in, so a key bound for browsing never fires while typing.
+const CONTEXT: &str = "Todo";
+
+fn bind_keys(cx: &mut App) {
+    input::bind_keys(cx);
+    cx.bind_keys([KeyBinding::new("secondary-n", FocusAdd, Some(CONTEXT))]);
+}
+
+enum Mode {
+    Browsing,
+    Adding,
+}
+
 struct TodoApp {
     store: Arc<Mutex<Store>>,
     server: Option<String>,
     tasks: Vec<Task>,
+    mode: Mode,
+    focus_handle: FocusHandle,
+    add_input: Entity<TextInput>,
+    selected: Option<TaskId>,
 }
 
 fn visible(mut tasks: Vec<Task>) -> Vec<Task> {
@@ -49,12 +69,43 @@ fn push_pull(url: &str, local: &[Task]) -> Result<Vec<Task>, ureq::Error> {
 }
 
 impl TodoApp {
-    fn new(store: Store, server: Option<String>, cx: &mut Context<Self>) -> Self {
+    fn new(
+        store: Store,
+        server: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let tasks = view(&store);
+        let add_input = cx.new(|cx| TextInput::new("Add a task", "", cx));
+        cx.subscribe_in(&add_input, window, |this, _, event, window, cx| {
+            match event {
+                InputEvent::Submit => this.submit_add(cx),
+                InputEvent::Cancel => this.leave_add(window, cx),
+            }
+        })
+        .detach();
+        cx.on_focus_in(&add_input.focus_handle(cx), window, |this, _, cx| {
+            this.mode = Mode::Adding;
+            cx.notify();
+        })
+        .detach();
+        cx.on_focus_out(&add_input.focus_handle(cx), window, |this, _, _, cx| {
+            if matches!(this.mode, Mode::Adding) {
+                this.mode = Mode::Browsing;
+                cx.notify();
+            }
+        })
+        .detach();
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle);
         let app = Self {
             store: Arc::new(Mutex::new(store)),
             server,
             tasks,
+            mode: Mode::Browsing,
+            focus_handle,
+            add_input,
+            selected: None,
         };
         if app.server.is_none() {
             eprintln!("TODO_SERVER_URL not set, running local-only");
@@ -127,6 +178,27 @@ impl TodoApp {
         self.save(task, cx);
     }
 
+    fn focus_add(&mut self, _: &FocusAdd, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.add_input.focus_handle(cx));
+    }
+
+    fn leave_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mode = Mode::Browsing;
+        window.focus(&self.focus_handle);
+        cx.notify();
+    }
+
+    fn submit_add(&mut self, cx: &mut Context<Self>) {
+        let title = self.add_input.read(cx).text().trim().to_owned();
+        if title.is_empty() {
+            return;
+        }
+        self.add_input.update(cx, |input, cx| input.clear(cx));
+        let task = Task::new(INBOX, title);
+        self.selected = Some(task.id);
+        self.save(task, cx);
+    }
+
     fn toggle(&mut self, id: TaskId, cx: &mut Context<Self>) {
         self.edit(id, |t| t.done = !t.done, cx);
     }
@@ -135,7 +207,14 @@ impl TodoApp {
 impl Render for TodoApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let mode_context = match self.mode {
+            Mode::Browsing => "Browsing",
+            Mode::Adding => "Adding",
+        };
         div()
+            .key_context(format!("{CONTEXT} {mode_context}").as_str())
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::focus_add))
             .size_full()
             .flex()
             .flex_col()
@@ -144,6 +223,20 @@ impl Render for TodoApp {
             .bg(theme.background)
             .text_color(theme.text)
             .child(div().text_xl().pb_2().child("Inbox"))
+            .child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .bg(theme.surface)
+                    .border_1()
+                    .border_color(if matches!(self.mode, Mode::Adding) {
+                        theme.accent
+                    } else {
+                        theme.border
+                    })
+                    .child(self.add_input.clone()),
+            )
             .when(self.tasks.is_empty(), |d| {
                 d.child(div().text_color(theme.text_muted).child("No tasks"))
             })
@@ -159,10 +252,15 @@ impl Render for TodoApp {
                     .rounded_md()
                     .bg(theme.surface)
                     .border_1()
-                    .border_color(theme.border)
+                    .border_color(if self.selected == Some(id) {
+                        theme.accent
+                    } else {
+                        theme.border
+                    })
                     .hover(|s| s.bg(theme.surface_hover))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected = Some(id);
                         this.toggle(id, cx);
                     }))
                     .child(
@@ -196,15 +294,19 @@ fn main() {
     let server = std::env::var("TODO_SERVER_URL").ok();
     Application::new().run(|cx: &mut App| {
         cx.set_global(Theme::dark());
+        bind_keys(cx);
         let bounds = Bounds::centered(None, size(px(420.), px(560.)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            |_, cx| cx.new(|cx| TodoApp::new(store, server, cx)),
+            |window, cx| cx.new(|cx| TodoApp::new(store, server, window, cx)),
         )
         .unwrap();
         cx.activate(true);
     });
 }
+
+#[cfg(test)]
+mod tests;

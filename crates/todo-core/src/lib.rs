@@ -10,6 +10,9 @@ pub struct TaskId(pub Uuid);
 #[serde(transparent)]
 pub struct ListId(pub Uuid);
 
+/// The single list every device writes to until lists exist, so replicas converge on it.
+pub const INBOX: ListId = ListId(Uuid::from_u128(0x5f0c_8a1e_2b7d_4c39_9e61_a3d4_17b0_c5e2));
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Priority {
