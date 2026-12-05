@@ -1,0 +1,10 @@
+[package]
+name = "desktop"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+chrono.workspace = true
+gpui = "0.2.2"
+todo-core = { version = "0.1.0", path = "../todo-core" }
+uuid.workspace = true

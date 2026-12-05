@@ -1,0 +1,30 @@
+# todo
+
+A personal todo app: a Rust desktop app (GPUI), a native SwiftUI iOS app, and a small self-hosted sync server.
+
+## Decisions
+
+- **Desktop:** Rust + GPUI (gpui 0.2.2, pinned). Native look on Linux is not a goal. It is developed on macOS and run on CachyOS (KDE).
+- **iOS:** SwiftUI + SwiftData. It must feel fully native.
+- **Sync:** a server we host ourselves, in Rust (Axum + SQLite). It runs on the CachyOS PC and the phone reaches it through Tailscale. Sync is last-write-wins on `updated_at`, and deletions are tombstones (`deleted: true`).
+- **Shared code:** `todo-core` is shared between the server and the desktop app. iOS writes its own models against the same JSON shape.
+- **Theme:** neutral dark. Semantic tokens live in `crates/desktop/src/theme.rs`. The accent is `#0A84FF`, which is iOS's own blue in dark mode. iOS mirrors the same token names.
+
+## Layout
+
+- `crates/todo-core`: `Task`, `TaskId`, `ListId`, `Priority`, and `Task::merge`
+- `crates/server`: Axum on `TODO_ADDR` (default `0.0.0.0:8787`), with SQLite at `TODO_DB`. It has `GET /health` and `GET /tasks`.
+- `crates/desktop`: the GPUI app. Its tasks are still hardcoded.
+
+## Build
+
+- `cargo build`, `cargo test`, `cargo run -p desktop`, `cargo run -p server`
+- On macOS, GPUI needs the Metal toolchain: `xcodebuild -downloadComponent MetalToolchain`.
+
+## Plan
+
+1. [x] Workspace scaffold and theme
+2. [ ] Sync: `PUT /tasks` that merges changes, plus local SQLite and background sync in the desktop app
+3. [ ] Desktop features: add, edit and delete tasks, lists, keyboard shortcuts, tray icon, notifications
+4. [ ] iOS app (SwiftUI + SwiftData), widget, swipe actions
+5. [ ] PKGBUILD for CachyOS, and Xcode sideloading
