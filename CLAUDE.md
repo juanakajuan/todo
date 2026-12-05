@@ -13,8 +13,9 @@ A personal todo app: a Rust desktop app (GPUI), a native SwiftUI iOS app, and a 
 ## Layout
 
 - `crates/todo-core`: `Task`, `TaskId`, `ListId`, `Priority`, and `Task::merge`
-- `crates/server`: Axum on `TODO_ADDR` (default `0.0.0.0:8787`), with SQLite at `TODO_DB`. It has `GET /health` and `GET /tasks`.
-- `crates/desktop`: the GPUI app. Its tasks are still hardcoded.
+- `crates/todo-store`: `Store`, the SQLite task table shared by the server and desktop. `merge_in` applies `Task::merge` per row in one transaction and is idempotent.
+- `crates/server`: Axum on `TODO_ADDR` (default `0.0.0.0:8787`), with SQLite at `TODO_DB`. It has `GET /health`, `GET /tasks`, and `PUT /tasks`, which merges the posted tasks and returns the full merged set, tombstones included.
+- `crates/desktop`: the GPUI app. Tasks live in local SQLite at `TODO_LOCAL_DB` (default `<data dir>/todo/todo.sqlite`). If `TODO_SERVER_URL` is set (for example `http://host:8787`), it syncs with `PUT /tasks` every 30s and after each edit. Otherwise it runs local-only. Never commit a server address.
 
 ## Build
 
