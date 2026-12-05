@@ -10,7 +10,8 @@ pub struct TaskId(pub Uuid);
 #[serde(transparent)]
 pub struct ListId(pub Uuid);
 
-/// The single list every device writes to until lists exist, so replicas converge on it.
+/// The built-in list. It is never stored as a `List` row, so it can't be renamed or deleted,
+/// and every replica agrees on its id.
 pub const INBOX: ListId = ListId(Uuid::from_u128(0x5f0c_8a1e_2b7d_4c39_9e61_a3d4_17b0_c5e2));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
@@ -76,6 +77,46 @@ impl Task {
     }
 }
 
+/// A named list. `INBOX` is not a `List`; see its docs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct List {
+    pub id: ListId,
+    pub name: String,
+    pub updated_at: DateTime<Utc>,
+    pub deleted: bool,
+}
+
+impl List {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            id: ListId(Uuid::new_v4()),
+            name: name.into(),
+            updated_at: Utc::now(),
+            deleted: false,
+        }
+    }
+
+    /// Same rule as `Task::merge`: last write wins, ties broken by a total order.
+    pub fn merge(self, other: List) -> List {
+        if self.tiebreak_key() >= other.tiebreak_key() {
+            self
+        } else {
+            other
+        }
+    }
+
+    fn tiebreak_key(&self) -> impl Ord + '_ {
+        (self.updated_at, self.deleted, &self.name)
+    }
+}
+
+/// The sync payload: everything a replica holds, tombstones included.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub tasks: Vec<Task>,
+    pub lists: Vec<List>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,5 +147,37 @@ mod tests {
         let t = Task::new(ListId(Uuid::new_v4()), "milk");
         let back: Task = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
         assert_eq!(t, back);
+    }
+
+    #[test]
+    fn list_merge_keeps_newer_rename() {
+        let old = List::new("old");
+        let mut newer = old.clone();
+        newer.name = "new".into();
+        newer.updated_at = old.updated_at + chrono::Duration::seconds(1);
+        assert_eq!(old.clone().merge(newer.clone()).name, "new");
+        assert_eq!(newer.merge(old).name, "new");
+    }
+
+    #[test]
+    fn list_merge_is_commutative_on_equal_timestamps() {
+        let a = List::new("a");
+        let mut b = a.clone();
+        b.name = "b".into();
+        let mut c = a.clone();
+        c.deleted = true;
+        for (x, y) in [(&a, &b), (&a, &c), (&b, &c)] {
+            assert_eq!(x.clone().merge(y.clone()), y.clone().merge(x.clone()));
+        }
+    }
+
+    #[test]
+    fn snapshot_json_roundtrip() {
+        let snap = Snapshot {
+            tasks: vec![Task::new(INBOX, "milk")],
+            lists: vec![List::new("Home")],
+        };
+        let back: Snapshot = serde_json::from_str(&serde_json::to_string(&snap).unwrap()).unwrap();
+        assert_eq!(snap, back);
     }
 }
