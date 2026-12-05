@@ -104,7 +104,7 @@ mod tests {
             lists: vec![list.clone()],
         };
         let merged = call(&router, "PUT", Some(&sent)).await;
-        assert_eq!(merged.lists, [list.clone()]);
+        assert_eq!(merged.lists, std::slice::from_ref(&list));
         assert_eq!(merged.tasks.len(), 2);
 
         let mut renamed = list.clone();
@@ -126,7 +126,10 @@ mod tests {
     #[tokio::test]
     async fn the_old_tasks_route_is_gone() {
         let router = app(Arc::new(Mutex::new(Store::open_in_memory().unwrap())));
-        let req = Request::builder().uri("/tasks").body(Body::empty()).unwrap();
+        let req = Request::builder()
+            .uri("/tasks")
+            .body(Body::empty())
+            .unwrap();
         let res = router.oneshot(req).await.unwrap();
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
