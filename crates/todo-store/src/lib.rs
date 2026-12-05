@@ -1,9 +1,9 @@
 use std::path::Path;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Serialize, de::DeserializeOwned};
-use todo_core::{List, Snapshot, Task};
+use todo_core::{List, Snapshot, Task, TaskId};
 
 /// A synced row type. Every record lives in its own `(id, updated_at, body)` table.
 pub trait Record: Serialize + DeserializeOwned {
@@ -62,7 +62,24 @@ impl Store {
                 );"
             ))?;
         }
+        // Local to this device and deliberately not part of `Snapshot`: each device notifies on its own.
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS notified (
+                task_id TEXT NOT NULL,
+                due TEXT NOT NULL,
+                PRIMARY KEY (task_id, due)
+            );",
+        )?;
         Ok(Self { conn })
+    }
+
+    /// True only the first time a (task, due date) pair is marked, so each pair notifies once.
+    pub fn mark_notified(&self, task: TaskId, due: NaiveDate) -> rusqlite::Result<bool> {
+        let inserted = self.conn.execute(
+            "INSERT OR IGNORE INTO notified (task_id, due) VALUES (?1, ?2)",
+            params![task.0.to_string(), due.to_string()],
+        )?;
+        Ok(inserted == 1)
     }
 
     /// Every row of one kind, tombstones included.
@@ -270,5 +287,35 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         store.merge_in([List::new("a")]).unwrap();
         assert!(store.all::<Task>().unwrap().is_empty());
+    }
+
+    #[test]
+    fn mark_notified_is_true_once_per_task_and_due_date() {
+        let store = Store::open_in_memory().unwrap();
+        let task = base().id;
+        let day = NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
+        assert!(store.mark_notified(task, day).unwrap());
+        assert!(!store.mark_notified(task, day).unwrap());
+        assert!(store.mark_notified(task, day.succ_opt().unwrap()).unwrap());
+        assert!(store.mark_notified(base().id, day).unwrap());
+    }
+
+    #[test]
+    fn notified_survives_reopening_and_stays_out_of_the_snapshot() {
+        let dir = std::env::temp_dir().join(format!("todo-notified-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("db.sqlite");
+        let task = base().id;
+        let day = NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
+        assert!(
+            Store::open(&path)
+                .unwrap()
+                .mark_notified(task, day)
+                .unwrap()
+        );
+        let store = Store::open(&path).unwrap();
+        assert!(!store.mark_notified(task, day).unwrap());
+        assert_eq!(store.snapshot().unwrap(), Snapshot::default());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
