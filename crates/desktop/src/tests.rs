@@ -1,4 +1,4 @@
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::NaiveDate;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use todo_core::{INBOX, List, ListId, Task};
 use todo_store::Store;
@@ -495,4 +495,25 @@ fn dated_tasks_sort_first_soonest_first_and_done_tasks_last(cx: &mut TestAppCont
             "e done"
         ]
     );
+}
+
+#[gpui::test]
+fn due_notices_name_the_list_and_fire_once_per_due_date(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    create_list(&app, cx, "Home");
+    add_task(cx, "milk");
+    cx.simulate_keystrokes("j d");
+    cx.simulate_input("today");
+    cx.simulate_keystrokes("enter");
+    let notices = app.read_with(cx, |app, _| app.due_notices());
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].title, "milk");
+    assert_eq!(notices[0].body, "Home · due today");
+    assert!(app.read_with(cx, |app, _| app.due_notices()).is_empty());
+
+    cx.simulate_keystrokes("d secondary-a");
+    cx.simulate_input("2026-12-04");
+    cx.simulate_keystrokes("enter");
+    let notices = app.read_with(cx, |app, _| app.due_notices());
+    assert_eq!(notices[0].body, "Home · overdue");
 }

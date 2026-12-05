@@ -11,6 +11,7 @@ unicode-segmentation = "1"
 todo-core = { version = "0.1.0", path = "../todo-core" }
 todo-store = { version = "0.1.0", path = "../todo-store" }
 ureq = { version = "3", features = ["json"] }
+notify-rust = "4.19.0"
 
 [dev-dependencies]
 gpui = { version = "0.2.2", features = ["test-support"] }

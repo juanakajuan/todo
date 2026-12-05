@@ -1,5 +1,6 @@
 mod due;
 mod input;
+mod notify;
 mod theme;
 
 use std::{
@@ -15,12 +16,14 @@ use gpui::{
     div, prelude::*, px, size,
 };
 use input::{InputEvent, TextInput};
+use notify::{Notice, notices, notifiable};
 use theme::{ActiveTheme, Theme};
 use todo_core::{INBOX, List, ListId, Snapshot, Task, TaskId};
 use todo_store::Store;
 
 const SYNC_INTERVAL: Duration = Duration::from_secs(30);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
+const NOTIFY_INTERVAL: Duration = Duration::from_secs(60);
 
 actions!(
     todo,
@@ -244,6 +247,43 @@ impl TodoApp {
             .detach();
         }
         app
+    }
+
+    /// Notices for tasks that became notifiable since the last call. Each (task, due date)
+    /// pair is recorded as it is returned, so a second call returns nothing for it.
+    fn due_notices(&self) -> Vec<Notice> {
+        let now = (self.now)();
+        let store = self.store.lock().unwrap();
+        let pending = notifiable(&self.live, now, |id, due| {
+            store.mark_notified(id, due).unwrap_or_else(|e| {
+                eprintln!("notify: record sent: {e}");
+                false
+            })
+        });
+        notices(&pending, now.date(), |t| self.list_name(t.list_id))
+    }
+
+    fn start_notifier(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(notices) = this.read_with(cx, |app, _| app.due_notices()) else {
+                    return;
+                };
+                if !notices.is_empty() {
+                    cx.background_executor()
+                        .spawn(async move {
+                            for notice in notices {
+                                if let Err(e) = notice.send() {
+                                    eprintln!("notification failed: {e}");
+                                }
+                            }
+                        })
+                        .detach();
+                }
+                cx.background_executor().timer(NOTIFY_INTERVAL).await;
+            }
+        })
+        .detach();
     }
 
     /// The mutex is never held across the HTTP call, so local edits stay responsive offline.
@@ -851,7 +891,13 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            |window, cx| cx.new(|cx| TodoApp::new(store, server, window, cx)),
+            |window, cx| {
+                cx.new(|cx| {
+                    let app = TodoApp::new(store, server, window, cx);
+                    app.start_notifier(cx);
+                    app
+                })
+            },
         )
         .unwrap();
         cx.activate(true);

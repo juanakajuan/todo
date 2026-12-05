@@ -1,0 +1,214 @@
+use chrono::{NaiveDate, NaiveDateTime, Timelike};
+use todo_core::{Task, TaskId};
+
+/// Local hour from which a task due today (or earlier) is announced.
+pub const NOTIFY_HOUR: u32 = 9;
+/// More pending tasks than this collapse into one summary notification.
+pub const MAX_INDIVIDUAL: usize = 3;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub title: String,
+    pub body: String,
+}
+
+impl Notice {
+    pub fn send(&self) -> Result<(), notify_rust::error::Error> {
+        notify_rust::Notification::new()
+            .summary(&self.title)
+            .body(&self.body)
+            .show()
+            .map(|_| ())
+    }
+}
+
+/// Live, undone tasks due today or earlier, from `NOTIFY_HOUR` on, whose (task, due date)
+/// pair `is_new` accepts. `is_new` is called at most once per candidate and may record
+/// the pair, so it only sees tasks that would otherwise be announced.
+pub fn notifiable(
+    tasks: &[Task],
+    now: NaiveDateTime,
+    mut is_new: impl FnMut(TaskId, NaiveDate) -> bool,
+) -> Vec<&Task> {
+    if now.hour() < NOTIFY_HOUR {
+        return Vec::new();
+    }
+    tasks
+        .iter()
+        .filter(|t| !t.done && !t.deleted)
+        .filter(|t| t.due.is_some_and(|due| due <= now.date()))
+        .filter(|t| is_new(t.id, t.due.expect("filtered on due")))
+        .collect()
+}
+
+pub fn notices<'a>(
+    pending: &[&Task],
+    today: NaiveDate,
+    list_name: impl Fn(&Task) -> &'a str,
+) -> Vec<Notice> {
+    let overdue = |t: &Task| t.due.is_some_and(|due| due < today);
+    if pending.len() > MAX_INDIVIDUAL {
+        let overdue_count = pending.iter().filter(|t| overdue(t)).count();
+        let due_today = pending.len() - overdue_count;
+        let body = [(due_today, "due today"), (overdue_count, "overdue")]
+            .into_iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, what)| format!("{n} {what}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return vec![Notice {
+            title: format!("{} tasks due", pending.len()),
+            body,
+        }];
+    }
+    pending
+        .iter()
+        .map(|t| Notice {
+            title: t.title.clone(),
+            body: format!(
+                "{} · {}",
+                list_name(t),
+                if overdue(t) { "overdue" } else { "due today" }
+            ),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use todo_core::INBOX;
+
+    use super::*;
+
+    fn d(day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 12, day).unwrap()
+    }
+
+    fn at(day: u32, hour: u32, min: u32) -> NaiveDateTime {
+        d(day).and_hms_opt(hour, min, 0).unwrap()
+    }
+
+    fn task(title: &str, due: Option<NaiveDate>) -> Task {
+        let mut t = Task::new(INBOX, title);
+        t.due = due;
+        t
+    }
+
+    fn titles(pending: &[&Task]) -> Vec<String> {
+        pending.iter().map(|t| t.title.clone()).collect()
+    }
+
+    fn all_new(_: TaskId, _: NaiveDate) -> bool {
+        true
+    }
+
+    #[test]
+    fn nothing_before_nine() {
+        let tasks = [task("a", Some(d(5))), task("b", Some(d(1)))];
+        assert!(notifiable(&tasks, at(5, 8, 59), all_new).is_empty());
+        assert_eq!(notifiable(&tasks, at(5, 9, 0), all_new).len(), 2);
+        assert_eq!(notifiable(&tasks, at(5, 23, 30), all_new).len(), 2);
+    }
+
+    #[test]
+    fn due_today_and_overdue_undone_tasks_are_notifiable() {
+        let tasks = [
+            task("today", Some(d(5))),
+            task("overdue", Some(d(2))),
+            task("future", Some(d(6))),
+            task("undated", None),
+        ];
+        assert_eq!(
+            titles(&notifiable(&tasks, at(5, 10, 0), all_new)),
+            ["today", "overdue"]
+        );
+    }
+
+    #[test]
+    fn done_and_deleted_tasks_are_excluded() {
+        let mut done = task("done", Some(d(5)));
+        done.done = true;
+        let mut gone = task("gone", Some(d(5)));
+        gone.deleted = true;
+        let tasks = [done, gone, task("live", Some(d(5)))];
+        assert_eq!(titles(&notifiable(&tasks, at(5, 10, 0), all_new)), ["live"]);
+    }
+
+    #[test]
+    fn a_pair_that_was_already_notified_is_excluded_until_the_due_date_changes() {
+        let mut task = task("a", Some(d(5)));
+        let mut seen = HashSet::new();
+        let mut run = |t: &Task| {
+            let tasks = [t.clone()];
+            notifiable(&tasks, at(6, 10, 0), |id, due| seen.insert((id, due))).len()
+        };
+        assert_eq!(run(&task), 1);
+        assert_eq!(run(&task), 0);
+        task.due = Some(d(6));
+        assert_eq!(run(&task), 1);
+        assert_eq!(run(&task), 0);
+    }
+
+    #[test]
+    fn is_new_is_not_asked_about_tasks_that_were_filtered_out() {
+        let tasks = [task("future", Some(d(6))), task("undated", None)];
+        let mut asked = 0;
+        notifiable(&tasks, at(5, 10, 0), |_, _| {
+            asked += 1;
+            true
+        });
+        assert_eq!(asked, 0);
+    }
+
+    #[test]
+    fn up_to_three_tasks_get_one_notification_each() {
+        let tasks = [
+            task("a", Some(d(5))),
+            task("b", Some(d(4))),
+            task("c", Some(d(5))),
+        ];
+        let pending: Vec<&Task> = tasks.iter().collect();
+        let got = notices(&pending, d(5), |_| "Inbox");
+        assert_eq!(
+            got,
+            [
+                Notice {
+                    title: "a".into(),
+                    body: "Inbox · due today".into()
+                },
+                Notice {
+                    title: "b".into(),
+                    body: "Inbox · overdue".into()
+                },
+                Notice {
+                    title: "c".into(),
+                    body: "Inbox · due today".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn more_than_three_collapse_into_one_summary() {
+        let tasks = [
+            task("a", Some(d(5))),
+            task("b", Some(d(4))),
+            task("c", Some(d(5))),
+            task("d", Some(d(1))),
+            task("e", Some(d(5))),
+        ];
+        let pending: Vec<&Task> = tasks.iter().collect();
+        assert_eq!(
+            notices(&pending, d(5), |_| "Inbox"),
+            [Notice {
+                title: "5 tasks due".into(),
+                body: "3 due today, 2 overdue".into()
+            }]
+        );
+        let overdue_only: Vec<&Task> = tasks[1..2].iter().chain(&tasks[3..4]).collect();
+        assert_eq!(notices(&overdue_only, d(5), |_| "x").len(), 2);
+        assert!(notices(&[], d(5), |_| "x").is_empty());
+    }
+}
