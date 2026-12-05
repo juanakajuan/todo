@@ -280,8 +280,12 @@ impl TodoApp {
     /// Tasks and lists go in one transaction, so deleting a list is atomic with its tasks.
     fn save_all(&mut self, mut tasks: Vec<Task>, mut lists: Vec<List>, cx: &mut Context<Self>) {
         let now = chrono::Utc::now();
-        tasks.iter_mut().for_each(|t| t.updated_at = now);
-        lists.iter_mut().for_each(|l| l.updated_at = now);
+        for t in &mut tasks {
+            t.updated_at = now;
+        }
+        for l in &mut lists {
+            l.updated_at = now;
+        }
         let mut store = self.store.lock().unwrap();
         if let Err(e) = store.merge_snapshot(Snapshot { tasks, lists }) {
             return eprintln!("save: {e}");
@@ -326,7 +330,7 @@ impl TodoApp {
         if title.is_empty() {
             return;
         }
-        self.add_input.update(cx, |input, cx| input.clear(cx));
+        self.add_input.update(cx, input::TextInput::clear);
         let task = Task::new(self.current, title);
         self.selected = Some(task.id);
         self.save(task, cx);
@@ -380,7 +384,7 @@ impl TodoApp {
         if name.is_empty() {
             return;
         }
-        self.new_list_input.update(cx, |input, cx| input.clear(cx));
+        self.new_list_input.update(cx, input::TextInput::clear);
         let list = List::new(name);
         let id = list.id;
         self.save_all(Vec::new(), vec![list], cx);
@@ -407,7 +411,7 @@ impl TodoApp {
             InputEvent::Cancel => this.finish_edit(false, window, cx),
         });
         let blur = cx.on_focus_out(&input.focus_handle(cx), window, |this, _, window, cx| {
-            this.finish_edit(true, window, cx)
+            this.finish_edit(true, window, cx);
         });
         window.focus(&input.focus_handle(cx));
         self.mode = Mode::RenamingList {
@@ -504,7 +508,7 @@ impl TodoApp {
             InputEvent::Cancel => this.finish_edit(false, window, cx),
         });
         let blur = cx.on_focus_out(&input.focus_handle(cx), window, |this, _, window, cx| {
-            this.finish_edit(true, window, cx)
+            this.finish_edit(true, window, cx);
         });
         window.focus(&input.focus_handle(cx));
         self.mode = Mode::Editing {
@@ -515,7 +519,7 @@ impl TodoApp {
         cx.notify();
     }
 
-    /// A no-op outside Editing and RenamingList, so blur and Enter can both end an edit without double-saving.
+    /// A no-op outside Editing and `RenamingList`, so blur and Enter can both end an edit without double-saving.
     fn finish_edit(&mut self, commit: bool, window: &mut Window, cx: &mut Context<Self>) {
         match std::mem::replace(&mut self.mode, Mode::Browsing) {
             Mode::Editing { id, input, .. } => {

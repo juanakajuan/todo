@@ -352,7 +352,7 @@ fn a_task_in_a_missing_list_shows_in_inbox(cx: &mut TestAppContext) {
     let gone = List::new("gone");
     let stranded = Task::new(gone.id, "stranded");
     app.update(cx, |app, cx| {
-        app.save_all(vec![stranded], vec![gone.clone()], cx)
+        app.save_all(vec![stranded], vec![gone.clone()], cx);
     });
     assert_eq!(titles(&app, cx), ["orphan"]);
     cx.simulate_keystrokes("secondary-2");

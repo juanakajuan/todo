@@ -1,0 +1,3 @@
+[alias]
+# Format check plus clippy, warnings as errors. Run before each commit.
+lint = "clippy --workspace --all-targets -- -D warnings"

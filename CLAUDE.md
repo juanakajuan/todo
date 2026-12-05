@@ -20,6 +20,7 @@ A personal todo app: a Rust desktop app (GPUI), a native SwiftUI iOS app, and a 
 ## Build
 
 - `cargo build`, `cargo test`, `cargo run -p desktop`, `cargo run -p server`
+- Before each commit: `cargo fmt --all` and `cargo lint` (an alias in `.cargo/config.toml` for clippy on all targets with warnings as errors). Lints are set once in the root `Cargo.toml` under `[workspace.lints]`: clippy pedantic, with a few allows that each have a reason, and `unsafe_code = "forbid"`.
 - On macOS, GPUI needs the Metal toolchain: `xcodebuild -downloadComponent MetalToolchain`.
 
 ## Plan

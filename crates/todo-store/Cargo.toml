@@ -12,3 +12,6 @@ todo-core = { version = "0.1.0", path = "../todo-core" }
 
 [dev-dependencies]
 uuid.workspace = true
+
+[lints]
+workspace = true
