@@ -1,7 +1,43 @@
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, params};
-use todo_core::Task;
+use chrono::{DateTime, Utc};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::{Serialize, de::DeserializeOwned};
+use todo_core::{List, Snapshot, Task};
+
+/// A synced row type. Every record lives in its own `(id, updated_at, body)` table.
+pub trait Record: Serialize + DeserializeOwned {
+    const TABLE: &'static str;
+    fn id(&self) -> String;
+    fn updated_at(&self) -> DateTime<Utc>;
+    fn merge(self, other: Self) -> Self;
+}
+
+impl Record for Task {
+    const TABLE: &'static str = "tasks";
+    fn id(&self) -> String {
+        self.id.0.to_string()
+    }
+    fn updated_at(&self) -> DateTime<Utc> {
+        self.updated_at
+    }
+    fn merge(self, other: Self) -> Self {
+        Task::merge(self, other)
+    }
+}
+
+impl Record for List {
+    const TABLE: &'static str = "lists";
+    fn id(&self) -> String {
+        self.id.0.to_string()
+    }
+    fn updated_at(&self) -> DateTime<Utc> {
+        self.updated_at
+    }
+    fn merge(self, other: Self) -> Self {
+        List::merge(self, other)
+    }
+}
 
 pub struct Store {
     conn: Connection,
@@ -17,57 +53,94 @@ impl Store {
     }
 
     fn init(conn: Connection) -> rusqlite::Result<Self> {
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS tasks (
-                id TEXT PRIMARY KEY,
-                updated_at TEXT NOT NULL,
-                body TEXT NOT NULL
-            );",
-        )?;
+        for table in [Task::TABLE, List::TABLE] {
+            conn.execute_batch(&format!(
+                "CREATE TABLE IF NOT EXISTS {table} (
+                    id TEXT PRIMARY KEY,
+                    updated_at TEXT NOT NULL,
+                    body TEXT NOT NULL
+                );"
+            ))?;
+        }
         Ok(Self { conn })
     }
 
-    /// Every task, tombstones included.
-    pub fn all(&self) -> rusqlite::Result<Vec<Task>> {
-        let mut stmt = self.conn.prepare("SELECT body FROM tasks")?;
+    /// Every row of one kind, tombstones included.
+    pub fn all<T: Record>(&self) -> rusqlite::Result<Vec<T>> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("SELECT body FROM {}", T::TABLE))?;
         let bodies = stmt.query_map([], |row| row.get::<_, String>(0))?;
-        let mut tasks = Vec::new();
+        let mut rows = Vec::new();
         for body in bodies {
-            tasks.push(from_json(&body?)?);
+            rows.push(from_json(&body?)?);
         }
-        Ok(tasks)
+        Ok(rows)
     }
 
-    /// Merges each task into its stored row in one transaction. Idempotent.
-    pub fn merge_in(&mut self, tasks: impl IntoIterator<Item = Task>) -> rusqlite::Result<()> {
+    /// Merges each record into its stored row in one transaction. Idempotent.
+    pub fn merge_in<T: Record>(
+        &mut self,
+        records: impl IntoIterator<Item = T>,
+    ) -> rusqlite::Result<()> {
         let tx = self.conn.transaction()?;
-        for incoming in tasks {
-            let id = incoming.id.0.to_string();
-            let existing: Option<String> = tx
-                .query_row("SELECT body FROM tasks WHERE id = ?1", [&id], |r| r.get(0))
-                .optional()?;
-            let merged = match existing {
-                Some(body) => from_json(&body)?.merge(incoming),
-                None => incoming,
-            };
-            tx.execute(
-                "INSERT INTO tasks (id, updated_at, body) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(id) DO UPDATE SET updated_at = ?2, body = ?3",
-                params![id, merged.updated_at.to_rfc3339(), to_json(&merged)?],
-            )?;
-        }
+        merge_rows(&tx, records)?;
+        tx.commit()
+    }
+
+    pub fn snapshot(&self) -> rusqlite::Result<Snapshot> {
+        Ok(Snapshot {
+            tasks: self.all()?,
+            lists: self.all()?,
+        })
+    }
+
+    /// Merges both tables in one transaction, so a reader never sees tasks without their lists.
+    pub fn merge_snapshot(&mut self, snapshot: Snapshot) -> rusqlite::Result<()> {
+        let tx = self.conn.transaction()?;
+        merge_rows(&tx, snapshot.tasks)?;
+        merge_rows(&tx, snapshot.lists)?;
         tx.commit()
     }
 }
 
-fn from_json(body: &str) -> rusqlite::Result<Task> {
+fn merge_rows<T: Record>(
+    tx: &Transaction,
+    records: impl IntoIterator<Item = T>,
+) -> rusqlite::Result<()> {
+    let table = T::TABLE;
+    for incoming in records {
+        let id = incoming.id();
+        let existing: Option<String> = tx
+            .query_row(
+                &format!("SELECT body FROM {table} WHERE id = ?1"),
+                [&id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let merged = match existing {
+            Some(body) => from_json::<T>(&body)?.merge(incoming),
+            None => incoming,
+        };
+        tx.execute(
+            &format!(
+                "INSERT INTO {table} (id, updated_at, body) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(id) DO UPDATE SET updated_at = ?2, body = ?3"
+            ),
+            params![id, merged.updated_at().to_rfc3339(), to_json(&merged)?],
+        )?;
+    }
+    Ok(())
+}
+
+fn from_json<T: Record>(body: &str) -> rusqlite::Result<T> {
     serde_json::from_str(body).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, e.into())
     })
 }
 
-fn to_json(task: &Task) -> rusqlite::Result<String> {
-    serde_json::to_string(task).map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))
+fn to_json<T: Record>(record: &T) -> rusqlite::Result<String> {
+    serde_json::to_string(record).map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))
 }
 
 #[cfg(test)]
@@ -88,8 +161,15 @@ mod tests {
         n
     }
 
-    fn only(store: &Store) -> Task {
-        let mut all = store.all().unwrap();
+    fn renamed(l: &List, name: &str, secs: i64) -> List {
+        let mut n = l.clone();
+        n.name = name.into();
+        n.updated_at = l.updated_at + Duration::seconds(secs);
+        n
+    }
+
+    fn only<T: Record>(store: &Store) -> T {
+        let mut all = store.all::<T>().unwrap();
         assert_eq!(all.len(), 1);
         all.remove(0)
     }
@@ -104,7 +184,7 @@ mod tests {
         ] {
             let mut store = Store::open_in_memory().unwrap();
             store.merge_in(batch).unwrap();
-            assert_eq!(only(&store).title, "new");
+            assert_eq!(only::<Task>(&store).title, "new");
         }
     }
 
@@ -118,9 +198,9 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         store.merge_in([live]).unwrap();
         store.merge_in([tomb]).unwrap();
-        assert!(only(&store).deleted);
+        assert!(only::<Task>(&store).deleted);
         store.merge_in([older_edit]).unwrap();
-        let t = only(&store);
+        let t = only::<Task>(&store);
         assert!(t.deleted);
         assert_eq!(t.title, "base");
     }
@@ -132,12 +212,63 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         store.merge_in([a.clone(), b.clone()]).unwrap();
         let sorted = |s: &Store| {
-            let mut v = s.all().unwrap();
+            let mut v = s.all::<Task>().unwrap();
             v.sort_by_key(|t| t.id.0);
             v
         };
         let once = sorted(&store);
         store.merge_in([a, b]).unwrap();
         assert_eq!(sorted(&store), once);
+    }
+
+    #[test]
+    fn newer_list_rename_wins_in_either_order() {
+        let old = List::new("old");
+        let new = renamed(&old, "new", 1);
+        for batch in [
+            vec![old.clone(), new.clone()],
+            vec![new.clone(), old.clone()],
+        ] {
+            let mut store = Store::open_in_memory().unwrap();
+            store.merge_in(batch).unwrap();
+            assert_eq!(only::<List>(&store).name, "new");
+        }
+    }
+
+    #[test]
+    fn older_list_rename_does_not_resurrect_a_tombstone() {
+        let live = List::new("home");
+        let mut tomb = renamed(&live, "home", 2);
+        tomb.deleted = true;
+        let stale = renamed(&live, "stale", 1);
+
+        let mut store = Store::open_in_memory().unwrap();
+        store.merge_in([live, tomb]).unwrap();
+        store.merge_in([stale]).unwrap();
+        let l = only::<List>(&store);
+        assert!(l.deleted);
+        assert_eq!(l.name, "home");
+    }
+
+    #[test]
+    fn merging_a_snapshot_twice_changes_nothing() {
+        let list = List::new("home");
+        let snap = Snapshot {
+            tasks: vec![Task::new(list.id, "milk")],
+            lists: vec![list],
+        };
+        let mut store = Store::open_in_memory().unwrap();
+        store.merge_snapshot(snap.clone()).unwrap();
+        let once = store.snapshot().unwrap();
+        assert_eq!(once, snap);
+        store.merge_snapshot(snap).unwrap();
+        assert_eq!(store.snapshot().unwrap(), once);
+    }
+
+    #[test]
+    fn tasks_and_lists_do_not_share_rows() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.merge_in([List::new("a")]).unwrap();
+        assert!(store.all::<Task>().unwrap().is_empty());
     }
 }
