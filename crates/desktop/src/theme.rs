@@ -10,6 +10,7 @@ pub struct Theme {
     pub text: Hsla,
     pub text_muted: Hsla,
     pub accent: Hsla,
+    pub danger: Hsla,
 }
 
 impl Global for Theme {}
@@ -24,6 +25,7 @@ impl Theme {
             text: rgb(0xe6e6e6).into(),
             text_muted: rgb(0x6b6b6b).into(),
             accent: rgb(0x0a84ff).into(),
+            danger: rgb(0xff453a).into(),
         }
     }
 }

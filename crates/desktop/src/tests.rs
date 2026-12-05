@@ -1,3 +1,4 @@
+use chrono::{NaiveDate, NaiveDateTime};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use todo_core::{INBOX, List, ListId, Task};
 use todo_store::Store;
@@ -10,9 +11,17 @@ fn launch(cx: &mut TestAppContext) -> (Entity<TodoApp>, &mut VisualTestContext) 
         cx.set_global(Theme::dark());
         bind_keys(cx);
     });
-    cx.add_window_view(|window, cx| {
+    let (app, cx) = cx.add_window_view(|window, cx| {
         TodoApp::new(Store::open_in_memory().unwrap(), None, window, cx)
-    })
+    });
+    app.update(cx, |app, _| {
+        app.now = || date(2026, 12, 5).and_hms_opt(10, 0, 0).unwrap()
+    });
+    (app, cx)
+}
+
+fn date(y: i32, m: u32, d: u32) -> NaiveDate {
+    NaiveDate::from_ymd_opt(y, m, d).unwrap()
 }
 
 fn all(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> Vec<Task> {
@@ -363,4 +372,127 @@ fn a_task_in_a_missing_list_shows_in_inbox(cx: &mut TestAppContext) {
     app.update(cx, |app, cx| app.save_all(Vec::new(), vec![tombstone], cx));
     assert_eq!(current(&app, cx), INBOX);
     assert_eq!(titles(&app, cx), ["orphan", "stranded"]);
+}
+
+fn due(app: &Entity<TodoApp>, cx: &mut VisualTestContext, title: &str) -> Option<NaiveDate> {
+    task(app, cx, title).due
+}
+
+fn editing_due(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> bool {
+    app.read_with(cx, |app, _| {
+        matches!(app.mode, crate::Mode::EditingDue { .. })
+    })
+}
+
+#[gpui::test]
+fn d_sets_the_due_date_from_a_word(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["milk"]);
+    let before = task(&app, cx, "milk").updated_at;
+    cx.simulate_keystrokes("j d");
+    cx.simulate_input("tomorrow");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(due(&app, cx, "milk"), Some(date(2026, 12, 6)));
+    assert!(task(&app, cx, "milk").updated_at > before);
+    assert!(!editing_due(&app, cx));
+    cx.simulate_keystrokes("space");
+    assert!(task(&app, cx, "milk").done);
+}
+
+#[gpui::test]
+fn an_invalid_due_keeps_the_input_open_and_saves_nothing(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["milk"]);
+    let before = task(&app, cx, "milk");
+    cx.simulate_keystrokes("j d");
+    cx.simulate_input("someday");
+    cx.simulate_keystrokes("enter");
+    assert!(editing_due(&app, cx));
+    app.read_with(cx, |app, _| match &app.mode {
+        crate::Mode::EditingDue { error, .. } => assert!(error.is_some()),
+        _ => unreachable!(),
+    });
+    assert_eq!(task(&app, cx, "milk"), before);
+
+    cx.simulate_keystrokes("secondary-a");
+    cx.simulate_input("+3");
+    cx.simulate_keystrokes("enter");
+    assert!(!editing_due(&app, cx));
+    assert_eq!(due(&app, cx, "milk"), Some(date(2026, 12, 8)));
+}
+
+#[gpui::test]
+fn an_empty_due_clears_the_date(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    let mut dated = Task::new(INBOX, "milk");
+    dated.due = Some(date(2026, 12, 9));
+    app.update(cx, |app, cx| app.save(dated, cx));
+    cx.simulate_keystrokes("j d secondary-a backspace enter");
+    assert_eq!(due(&app, cx, "milk"), None);
+}
+
+#[gpui::test]
+fn the_due_input_starts_with_the_current_date_so_enter_keeps_it(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    let mut dated = Task::new(INBOX, "milk");
+    dated.due = Some(date(2026, 12, 9));
+    app.update(cx, |app, cx| app.save(dated, cx));
+    let before = task(&app, cx, "milk");
+    cx.simulate_keystrokes("j d enter");
+    assert_eq!(task(&app, cx, "milk"), before);
+}
+
+#[gpui::test]
+fn escape_cancels_a_due_edit(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["milk"]);
+    cx.simulate_keystrokes("j d");
+    cx.simulate_input("today");
+    cx.simulate_keystrokes("escape");
+    assert!(!editing_due(&app, cx));
+    assert_eq!(due(&app, cx, "milk"), None);
+    cx.simulate_keystrokes("space");
+    assert!(task(&app, cx, "milk").done);
+}
+
+#[gpui::test]
+fn d_does_nothing_without_a_selection_and_is_text_while_typing(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["milk"]);
+    cx.simulate_keystrokes("d");
+    assert!(!editing_due(&app, cx));
+    cx.simulate_keystrokes("secondary-n");
+    cx.simulate_input("d");
+    assert!(!editing_due(&app, cx));
+}
+
+#[gpui::test]
+fn dated_tasks_sort_first_soonest_first_and_done_tasks_last(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    let mut tasks = Vec::new();
+    for (title, due, done) in [
+        ("a undated", None, false),
+        ("b later", Some(date(2026, 12, 20)), false),
+        ("c soon", Some(date(2026, 12, 6)), false),
+        ("d overdue", Some(date(2026, 12, 1)), false),
+        ("e done", Some(date(2026, 12, 2)), true),
+        ("f same day", Some(date(2026, 12, 6)), false),
+    ] {
+        let mut t = Task::new(INBOX, title);
+        t.due = due;
+        t.done = done;
+        tasks.push(t);
+    }
+    app.update(cx, |app, cx| app.save_all(tasks, Vec::new(), cx));
+    assert_eq!(
+        titles(&app, cx),
+        [
+            "d overdue",
+            "c soon",
+            "f same day",
+            "b later",
+            "a undated",
+            "e done"
+        ]
+    );
 }

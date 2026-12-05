@@ -7,6 +7,8 @@ use std::{
     time::Duration,
 };
 
+use chrono::{Local, NaiveDate, NaiveDateTime};
+use due::{DueError, Urgency, label, parse_due};
 use gpui::{
     Action, App, Application, AsyncApp, Bounds, ClickEvent, Context, Entity, FocusHandle,
     Focusable, KeyBinding, Subscription, WeakEntity, Window, WindowBounds, WindowOptions, actions,
@@ -28,6 +30,7 @@ actions!(
         SelectPrev,
         ToggleSelected,
         EditSelected,
+        EditDue,
         DeleteSelected,
         NewList,
         RenameList,
@@ -55,6 +58,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("k", SelectPrev, browsing),
         KeyBinding::new("space", ToggleSelected, browsing),
         KeyBinding::new("enter", EditSelected, browsing),
+        KeyBinding::new("d", EditDue, browsing),
         KeyBinding::new("backspace", DeleteSelected, browsing),
         KeyBinding::new("delete", DeleteSelected, browsing),
         KeyBinding::new("secondary-backspace", DeleteSelected, browsing),
@@ -73,6 +77,13 @@ enum Mode {
     Editing {
         id: TaskId,
         input: Entity<TextInput>,
+        _subscriptions: [Subscription; 2],
+    },
+    EditingDue {
+        id: TaskId,
+        input: Entity<TextInput>,
+        /// Set when the last Enter did not parse. The input stays open and shows it.
+        error: Option<DueError>,
         _subscriptions: [Subscription; 2],
     },
     AddingList,
@@ -98,6 +109,8 @@ struct TodoApp {
     add_input: Entity<TextInput>,
     new_list_input: Entity<TextInput>,
     selected: Option<TaskId>,
+    /// The local clock. Tests replace it so "today" is deterministic.
+    now: fn() -> NaiveDateTime,
 }
 
 /// A task whose list is gone (deleted on another device) belongs to Inbox, so it is never lost.
@@ -115,7 +128,9 @@ fn shown(live: &[Task], lists: &[List], current: ListId) -> Vec<Task> {
         .filter(|t| home(t.list_id, lists) == current)
         .cloned()
         .collect();
-    tasks.sort_by(|a, b| (a.done, &a.title).cmp(&(b.done, &b.title)));
+    tasks.sort_by(|a, b| {
+        (a.done, a.due.is_none(), a.due, &a.title).cmp(&(b.done, b.due.is_none(), b.due, &b.title))
+    });
     tasks
 }
 
@@ -214,6 +229,7 @@ impl TodoApp {
             add_input,
             new_list_input,
             selected: None,
+            now: || Local::now().naive_local(),
         };
         app.refresh(snapshot);
         if app.server.is_none() {
@@ -482,6 +498,54 @@ impl TodoApp {
         self.selected = self.tasks.get(next).map(|t| t.id);
     }
 
+    fn today(&self) -> NaiveDate {
+        (self.now)().date()
+    }
+
+    fn edit_due(&mut self, _: &EditDue, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.selected {
+            self.start_due(id, window, cx);
+        }
+    }
+
+    fn start_due(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_edit(true, window, cx);
+        let Some(task) = self.tasks.iter().find(|t| t.id == id) else {
+            return;
+        };
+        let current = task.due.map(|d| d.to_string()).unwrap_or_default();
+        let input = cx.new(|cx| TextInput::new("Due: today, fri, +3, 12/24…", &current, cx));
+        let events = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+            InputEvent::Submit => this.submit_due(window, cx),
+            InputEvent::Cancel => this.finish_edit(false, window, cx),
+        });
+        let blur = cx.on_focus_out(&input.focus_handle(cx), window, |this, _, window, cx| {
+            this.finish_edit(false, window, cx)
+        });
+        window.focus(&input.focus_handle(cx));
+        self.mode = Mode::EditingDue {
+            id,
+            input,
+            error: None,
+            _subscriptions: [events, blur],
+        };
+        cx.notify();
+    }
+
+    fn submit_due(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let today = self.today();
+        let Mode::EditingDue { input, error, .. } = &mut self.mode else {
+            return;
+        };
+        match parse_due(input.read(cx).text(), today) {
+            Ok(_) => self.finish_edit(true, window, cx),
+            Err(e) => {
+                *error = Some(e);
+                cx.notify();
+            }
+        }
+    }
+
     fn edit_selected(&mut self, _: &EditSelected, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.selected {
             self.start_edit(id, window, cx);
@@ -525,6 +589,15 @@ impl TodoApp {
                     self.edit(id, |t| t.title = title, cx);
                 }
             }
+            Mode::EditingDue { id, input, .. } => {
+                let due = parse_due(input.read(cx).text(), self.today());
+                if commit
+                    && let Ok(due) = due
+                    && self.tasks.iter().any(|t| t.id == id && t.due != due)
+                {
+                    self.edit(id, |t| t.due = due, cx);
+                }
+            }
             Mode::RenamingList { id, input, .. } => {
                 let name = input.read(cx).text().trim().to_owned();
                 let list = self.lists.iter().find(|l| l.id == id).cloned();
@@ -554,6 +627,7 @@ impl Render for TodoApp {
             Mode::Browsing => "Browsing",
             Mode::Adding => "Adding",
             Mode::Editing { .. } => "Editing",
+            Mode::EditingDue { .. } => "EditingDue",
             Mode::AddingList => "AddingList",
             Mode::RenamingList { .. } => "RenamingList",
         };
@@ -565,6 +639,7 @@ impl Render for TodoApp {
             .on_action(cx.listener(Self::select_prev))
             .on_action(cx.listener(Self::toggle_selected))
             .on_action(cx.listener(Self::edit_selected))
+            .on_action(cx.listener(Self::edit_due))
             .on_action(cx.listener(Self::delete_selected))
             .on_action(cx.listener(Self::select_list))
             .on_action(cx.listener(Self::new_list))
@@ -643,6 +718,7 @@ impl TodoApp {
 
     fn render_tasks(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let today = self.today();
         div()
             .flex_1()
             .h_full()
@@ -718,8 +794,37 @@ impl TodoApp {
                             id: editing, input, ..
                         } if *editing == id => div().flex_1().child(input.clone()),
                         _ => div()
+                            .flex_1()
                             .when(task.done, |d| d.line_through().text_color(theme.text_muted))
                             .child(task.title.clone()),
+                    })
+                    .child(match &self.mode {
+                        Mode::EditingDue {
+                            id: editing,
+                            input,
+                            error,
+                            ..
+                        } if *editing == id => div()
+                            .w(px(240.))
+                            .flex()
+                            .flex_col()
+                            .child(input.clone())
+                            .children(error.as_ref().map(|e| {
+                                div()
+                                    .text_sm()
+                                    .text_color(theme.danger)
+                                    .child(e.to_string())
+                            })),
+                        _ => div().children(task.due.map(|due| {
+                            let (text, urgency) = label(due, today);
+                            let color = match urgency {
+                                _ if task.done => theme.text_muted,
+                                Urgency::Overdue => theme.danger,
+                                Urgency::Today => theme.accent,
+                                Urgency::Later => theme.text_muted,
+                            };
+                            div().text_sm().text_color(color).child(text)
+                        })),
                     })
             }))
     }
