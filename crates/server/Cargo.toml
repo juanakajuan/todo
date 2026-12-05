@@ -5,7 +5,6 @@ edition = "2024"
 
 [dependencies]
 axum = "0.8.9"
-rusqlite = { version = "0.43.0", features = ["bundled"] }
-serde_json = "1.0.154"
 todo-core = { version = "0.1.0", path = "../todo-core" }
+todo-store = { version = "0.1.0", path = "../todo-store" }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
