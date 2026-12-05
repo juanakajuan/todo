@@ -8,3 +8,6 @@ axum = "0.8.9"
 todo-core = { version = "0.1.0", path = "../todo-core" }
 todo-store = { version = "0.1.0", path = "../todo-store" }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+
+[dev-dependencies]
+tower = { version = "0.5.3", features = ["util"] }
