@@ -52,7 +52,11 @@ impl Task {
     /// Keeps whichever version was written last. Equal timestamps fall back to a
     /// total order over the other fields so merge(a, b) == merge(b, a) and replicas converge.
     pub fn merge(self, other: Task) -> Task {
-        if self.tiebreak_key() >= other.tiebreak_key() { self } else { other }
+        if self.tiebreak_key() >= other.tiebreak_key() {
+            self
+        } else {
+            other
+        }
     }
 
     fn tiebreak_key(&self) -> impl Ord + '_ {

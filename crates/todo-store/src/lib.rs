@@ -61,8 +61,9 @@ impl Store {
 }
 
 fn from_json(body: &str) -> rusqlite::Result<Task> {
-    serde_json::from_str(body)
-        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, e.into()))
+    serde_json::from_str(body).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, e.into())
+    })
 }
 
 fn to_json(task: &Task) -> rusqlite::Result<String> {
@@ -97,7 +98,10 @@ mod tests {
     fn newer_edit_wins_in_either_order() {
         let old = base();
         let new = edited(&old, "new", 1);
-        for batch in [vec![old.clone(), new.clone()], vec![new.clone(), old.clone()]] {
+        for batch in [
+            vec![old.clone(), new.clone()],
+            vec![new.clone(), old.clone()],
+        ] {
             let mut store = Store::open_in_memory().unwrap();
             store.merge_in(batch).unwrap();
             assert_eq!(only(&store).title, "new");
