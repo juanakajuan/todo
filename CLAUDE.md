@@ -25,7 +25,7 @@ A personal todo app: a Rust desktop app (GPUI), a native SwiftUI iOS app, and a 
 ## Plan
 
 1. [x] Workspace scaffold and theme
-2. [ ] Sync: `PUT /tasks` that merges changes, plus local SQLite and background sync in the desktop app
+2. [x] Sync: `PUT /tasks` that merges changes, plus local SQLite and background sync in the desktop app
 3. [ ] Desktop features: add, edit and delete tasks, lists, keyboard shortcuts, tray icon, notifications
 4. [ ] iOS app (SwiftUI + SwiftData), widget, swipe actions
 5. [ ] PKGBUILD for the CachyOS desktop app, a launchd agent for the server on the MacBook, and Xcode sideloading
