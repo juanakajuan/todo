@@ -1,11 +1,12 @@
-use std::sync::{Arc, Mutex};
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::{Arc, Mutex},
+};
 
 use axum::{
     Json, Router,
-    extract::{Request, State},
-    http::{StatusCode, header::AUTHORIZATION},
-    middleware::{self, Next},
-    response::Response,
+    extract::State,
+    http::StatusCode,
     routing::{get, put},
 };
 use todo_core::Task;
@@ -14,7 +15,6 @@ use todo_store::Store;
 type Db = Arc<Mutex<Store>>;
 
 const ERR: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
-const MIN_TOKEN_LEN: usize = 32;
 
 async fn list_tasks(State(db): State<Db>) -> Result<Json<Vec<Task>>, StatusCode> {
     let store = db.lock().unwrap();
@@ -30,113 +30,66 @@ async fn sync_tasks(
     Ok(Json(store.all().map_err(|_| ERR)?))
 }
 
-/// Constant-time so response timing doesn't leak how much of a guess matched.
-fn token_matches(given: &[u8], expected: &[u8]) -> bool {
-    given.len() == expected.len()
-        && given
-            .iter()
-            .zip(expected)
-            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-            == 0
-}
-
-async fn require_token(
-    State(token): State<Arc<str>>,
-    req: Request,
-    next: Next,
-) -> Result<Response, StatusCode> {
-    let given = req
-        .headers()
-        .get(AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .unwrap_or("");
-    if token_matches(given.as_bytes(), token.as_bytes()) {
-        Ok(next.run(req).await)
-    } else {
-        Err(StatusCode::UNAUTHORIZED)
+/// The server has no auth: Tailscale decides who can reach it. So it may only
+/// listen on loopback or a Tailscale address (100.64.0.0/10, fd7a:115c:a1e0::/48).
+fn reachable_only_by_tailnet(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_loopback() || (a == 100 && (64..128).contains(&b))
+        }
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            v6.is_loopback() || (s[0] == 0xfd7a && s[1] == 0x115c && s[2] == 0xa1e0)
+        }
     }
-}
-
-fn router(db: Db, token: Arc<str>) -> Router {
-    Router::new()
-        .route("/tasks", get(list_tasks).merge(put(sync_tasks)))
-        .route_layer(middleware::from_fn_with_state(token, require_token))
-        .route("/health", get(|| async { "ok" }))
-        .with_state(db)
 }
 
 #[tokio::main]
 async fn main() {
-    let token: Arc<str> = match std::env::var("TODO_TOKEN") {
-        Ok(t) if t.len() >= MIN_TOKEN_LEN => t.into(),
-        _ => {
-            eprintln!(
-                "TODO_TOKEN must be set to at least {MIN_TOKEN_LEN} characters (try `openssl rand -hex 32`)"
-            );
-            std::process::exit(1);
-        }
-    };
+    let addr = std::env::var("TODO_ADDR").unwrap_or_else(|_| "127.0.0.1:8787".into());
+    let addr: SocketAddr = addr.parse().expect("TODO_ADDR must be ip:port");
+    if !reachable_only_by_tailnet(addr.ip()) {
+        eprintln!("refusing to listen on {addr}: use 127.0.0.1 or this machine's Tailscale IP");
+        std::process::exit(1);
+    }
     let path = std::env::var("TODO_DB").unwrap_or_else(|_| "todo.sqlite".into());
     let db: Db = Arc::new(Mutex::new(Store::open(&path).expect("open database")));
-    let addr = std::env::var("TODO_ADDR").unwrap_or_else(|_| "127.0.0.1:8787".into());
-    let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
+    let app = Router::new()
+        .route("/health", get(|| async { "ok" }))
+        .route("/tasks", get(list_tasks).merge(put(sync_tasks)))
+        .with_state(db);
+    let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
     println!("listening on {addr}");
-    axum::serve(listener, router(db, token)).await.unwrap();
+    axum::serve(listener, app).await.unwrap();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::body::Body;
-    use tower::ServiceExt;
 
-    const TOKEN: &str = "0123456789abcdef0123456789abcdef";
-
-    async fn status(method: &str, uri: &str, auth: Option<&str>) -> StatusCode {
-        let db = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
-        let mut req = Request::builder().method(method).uri(uri);
-        if let Some(a) = auth {
-            req = req.header(AUTHORIZATION, a);
+    #[test]
+    fn only_loopback_and_tailscale_addresses_are_allowed() {
+        for ok in [
+            "127.0.0.1",
+            "::1",
+            "100.64.0.1",
+            "100.101.102.103",
+            "100.127.255.255",
+            "fd7a:115c:a1e0::1",
+        ] {
+            assert!(reachable_only_by_tailnet(ok.parse().unwrap()), "{ok}");
         }
-        if method == "PUT" {
-            req = req.header("content-type", "application/json");
+        for bad in [
+            "0.0.0.0",
+            "::",
+            "192.168.1.20",
+            "10.0.0.5",
+            "100.63.255.255",
+            "100.128.0.1",
+            "fd00::1",
+        ] {
+            assert!(!reachable_only_by_tailnet(bad.parse().unwrap()), "{bad}");
         }
-        let body = if method == "PUT" {
-            Body::from("[]")
-        } else {
-            Body::empty()
-        };
-        router(db, TOKEN.into())
-            .oneshot(req.body(body).unwrap())
-            .await
-            .unwrap()
-            .status()
-    }
-
-    #[tokio::test]
-    async fn tasks_require_the_token() {
-        let good = format!("Bearer {TOKEN}");
-        let wrong = format!("Bearer {}", TOKEN.replace('0', "1"));
-        for method in ["GET", "PUT"] {
-            assert_eq!(
-                status(method, "/tasks", None).await,
-                StatusCode::UNAUTHORIZED
-            );
-            assert_eq!(
-                status(method, "/tasks", Some(&wrong)).await,
-                StatusCode::UNAUTHORIZED
-            );
-            assert_eq!(
-                status(method, "/tasks", Some(TOKEN)).await,
-                StatusCode::UNAUTHORIZED
-            );
-            assert_eq!(status(method, "/tasks", Some(&good)).await, StatusCode::OK);
-        }
-    }
-
-    #[tokio::test]
-    async fn health_is_open() {
-        assert_eq!(status("GET", "/health", None).await, StatusCode::OK);
     }
 }

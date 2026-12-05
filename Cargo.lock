@@ -5099,7 +5099,6 @@ dependencies = [
  "todo-core",
  "todo-store",
  "tokio",
- "tower",
 ]
 
 [[package]]
