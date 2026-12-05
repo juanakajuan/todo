@@ -7,8 +7,9 @@ use std::{
 };
 
 use gpui::{
-    App, Application, AsyncApp, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding,
-    WeakEntity, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
+    App, Application, AsyncApp, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable,
+    KeyBinding, Subscription, WeakEntity, Window, WindowBounds, WindowOptions, actions, div,
+    prelude::*, px, size,
 };
 use input::{InputEvent, TextInput};
 use theme::{ActiveTheme, Theme};
@@ -18,19 +19,46 @@ use todo_store::Store;
 const SYNC_INTERVAL: Duration = Duration::from_secs(30);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 
-actions!(todo, [FocusAdd]);
+actions!(
+    todo,
+    [
+        FocusAdd,
+        SelectNext,
+        SelectPrev,
+        ToggleSelected,
+        EditSelected,
+        DeleteSelected
+    ]
+);
 
 /// The context a keystroke is dispatched in, so a key bound for browsing never fires while typing.
 const CONTEXT: &str = "Todo";
 
 fn bind_keys(cx: &mut App) {
     input::bind_keys(cx);
-    cx.bind_keys([KeyBinding::new("secondary-n", FocusAdd, Some(CONTEXT))]);
+    let browsing = Some("Browsing");
+    cx.bind_keys([
+        KeyBinding::new("secondary-n", FocusAdd, Some(CONTEXT)),
+        KeyBinding::new("down", SelectNext, browsing),
+        KeyBinding::new("j", SelectNext, browsing),
+        KeyBinding::new("up", SelectPrev, browsing),
+        KeyBinding::new("k", SelectPrev, browsing),
+        KeyBinding::new("space", ToggleSelected, browsing),
+        KeyBinding::new("enter", EditSelected, browsing),
+        KeyBinding::new("backspace", DeleteSelected, browsing),
+        KeyBinding::new("delete", DeleteSelected, browsing),
+        KeyBinding::new("secondary-backspace", DeleteSelected, browsing),
+    ]);
 }
 
 enum Mode {
     Browsing,
     Adding,
+    Editing {
+        id: TaskId,
+        input: Entity<TextInput>,
+        _subscriptions: [Subscription; 2],
+    },
 }
 
 struct TodoApp {
@@ -77,14 +105,17 @@ impl TodoApp {
     ) -> Self {
         let tasks = view(&store);
         let add_input = cx.new(|cx| TextInput::new("Add a task", "", cx));
-        cx.subscribe_in(&add_input, window, |this, _, event, window, cx| {
-            match event {
+        cx.subscribe_in(
+            &add_input,
+            window,
+            |this, _, event, window, cx| match event {
                 InputEvent::Submit => this.submit_add(cx),
                 InputEvent::Cancel => this.leave_add(window, cx),
-            }
-        })
+            },
+        )
         .detach();
-        cx.on_focus_in(&add_input.focus_handle(cx), window, |this, _, cx| {
+        cx.on_focus_in(&add_input.focus_handle(cx), window, |this, window, cx| {
+            this.finish_edit(true, window, cx);
             this.mode = Mode::Adding;
             cx.notify();
         })
@@ -179,7 +210,10 @@ impl TodoApp {
     }
 
     fn focus_add(&mut self, _: &FocusAdd, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_edit(true, window, cx);
+        self.mode = Mode::Adding;
         window.focus(&self.add_input.focus_handle(cx));
+        cx.notify();
     }
 
     fn leave_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -202,6 +236,95 @@ impl TodoApp {
     fn toggle(&mut self, id: TaskId, cx: &mut Context<Self>) {
         self.edit(id, |t| t.done = !t.done, cx);
     }
+
+    fn selected_index(&self) -> Option<usize> {
+        let id = self.selected?;
+        self.tasks.iter().position(|t| t.id == id)
+    }
+
+    fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let Some(last) = self.tasks.len().checked_sub(1) else {
+            return;
+        };
+        let ix = match self.selected_index() {
+            Some(ix) => ix.saturating_add_signed(delta).min(last),
+            None if delta > 0 => 0,
+            None => last,
+        };
+        self.selected = Some(self.tasks[ix].id);
+        cx.notify();
+    }
+
+    fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_selection(1, cx);
+    }
+
+    fn select_prev(&mut self, _: &SelectPrev, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_selection(-1, cx);
+    }
+
+    fn toggle_selected(&mut self, _: &ToggleSelected, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.selected {
+            self.toggle(id, cx);
+        }
+    }
+
+    fn delete_selected(&mut self, _: &DeleteSelected, _: &mut Window, cx: &mut Context<Self>) {
+        let (Some(id), Some(ix)) = (self.selected, self.selected_index()) else {
+            return;
+        };
+        self.edit(id, |t| t.deleted = true, cx);
+        let next = ix.min(self.tasks.len().saturating_sub(1));
+        self.selected = self.tasks.get(next).map(|t| t.id);
+    }
+
+    fn edit_selected(&mut self, _: &EditSelected, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.selected {
+            self.start_edit(id, window, cx);
+        }
+    }
+
+    fn start_edit(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_edit(true, window, cx);
+        let Some(title) = self
+            .tasks
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| t.title.clone())
+        else {
+            return;
+        };
+        self.selected = Some(id);
+        let input = cx.new(|cx| TextInput::new("", &title, cx));
+        let events = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+            InputEvent::Submit => this.finish_edit(true, window, cx),
+            InputEvent::Cancel => this.finish_edit(false, window, cx),
+        });
+        let blur = cx.on_focus_out(&input.focus_handle(cx), window, |this, _, window, cx| {
+            this.finish_edit(true, window, cx)
+        });
+        window.focus(&input.focus_handle(cx));
+        self.mode = Mode::Editing {
+            id,
+            input,
+            _subscriptions: [events, blur],
+        };
+        cx.notify();
+    }
+
+    /// A no-op outside Editing, so blur and Enter can both end an edit without double-saving.
+    fn finish_edit(&mut self, commit: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Mode::Editing { id, input, .. } = std::mem::replace(&mut self.mode, Mode::Browsing)
+        else {
+            return;
+        };
+        let title = input.read(cx).text().trim().to_owned();
+        if commit && !title.is_empty() {
+            self.edit(id, |t| t.title = title, cx);
+        }
+        window.focus(&self.focus_handle);
+        cx.notify();
+    }
 }
 
 impl Render for TodoApp {
@@ -210,11 +333,17 @@ impl Render for TodoApp {
         let mode_context = match self.mode {
             Mode::Browsing => "Browsing",
             Mode::Adding => "Adding",
+            Mode::Editing { .. } => "Editing",
         };
         div()
             .key_context(format!("{CONTEXT} {mode_context}").as_str())
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::focus_add))
+            .on_action(cx.listener(Self::select_next))
+            .on_action(cx.listener(Self::select_prev))
+            .on_action(cx.listener(Self::toggle_selected))
+            .on_action(cx.listener(Self::edit_selected))
+            .on_action(cx.listener(Self::delete_selected))
             .size_full()
             .flex()
             .flex_col()
@@ -259,23 +388,35 @@ impl Render for TodoApp {
                     })
                     .hover(|s| s.bg(theme.surface_hover))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         this.selected = Some(id);
-                        this.toggle(id, cx);
+                        if event.click_count() >= 2 {
+                            this.start_edit(id, window, cx);
+                        }
+                        cx.notify();
                     }))
                     .child(
                         div()
+                            .id("check")
                             .size_4()
                             .rounded_sm()
                             .border_1()
                             .border_color(theme.accent)
-                            .when(task.done, |d| d.bg(theme.accent)),
+                            .when(task.done, |d| d.bg(theme.accent))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.selected = Some(id);
+                                this.toggle(id, cx);
+                            })),
                     )
-                    .child(
-                        div()
+                    .child(match &self.mode {
+                        Mode::Editing {
+                            id: editing, input, ..
+                        } if *editing == id => div().flex_1().child(input.clone()),
+                        _ => div()
                             .when(task.done, |d| d.line_through().text_color(theme.text_muted))
                             .child(task.title.clone()),
-                    )
+                    })
             }))
     }
 }

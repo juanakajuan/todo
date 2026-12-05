@@ -15,7 +15,7 @@ A personal todo app: a Rust desktop app (GPUI), a native SwiftUI iOS app, and a 
 - `crates/todo-core`: `Task`, `TaskId`, `ListId`, `Priority`, and `Task::merge`
 - `crates/todo-store`: `Store`, the SQLite task table shared by the server and desktop. `merge_in` applies `Task::merge` per row in one transaction and is idempotent.
 - `crates/server`: Axum on `TODO_ADDR` (default `127.0.0.1:8787`; set it to the Tailscale IP to serve the phone), with SQLite at `TODO_DB`. There is no auth: Tailscale is the access control, so the server refuses any address that is not loopback or Tailscale. It has `GET /health`, `GET /tasks`, and `PUT /tasks`, which merges the posted tasks and returns the full merged set, tombstones included.
-- `crates/desktop`: the GPUI app. Tasks live in local SQLite at `TODO_LOCAL_DB` (default `<data dir>/todo/todo.sqlite`). If `TODO_SERVER_URL` is set (for example `http://host:8787`), it syncs with `PUT /tasks` every 30s and after each edit. Otherwise it runs local-only. Never commit a server address.
+- `crates/desktop`: the GPUI app. Tasks live in local SQLite at `TODO_LOCAL_DB` (default `<data dir>/todo/todo.sqlite`). If `TODO_SERVER_URL` is set (for example `http://host:8787`), it syncs with `PUT /tasks` every 30s and after each edit. Otherwise it runs local-only. Never commit a server address. Every local edit goes through `TodoApp::save` (stamp `updated_at`, `merge_in`, refresh, sync). `input.rs` is the text input, ported from GPUI's example. Keys are GPUI actions: `Browsing` bindings only fire in browsing mode, and `src/tests.rs` drives the real app with simulated keystrokes.
 
 ## Build
 
