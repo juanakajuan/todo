@@ -13,7 +13,7 @@ use gpui::{
 };
 use input::{InputEvent, TextInput};
 use theme::{ActiveTheme, Theme};
-use todo_core::{INBOX, Task, TaskId};
+use todo_core::{INBOX, Snapshot, Task, TaskId};
 use todo_store::Store;
 
 const SYNC_INTERVAL: Duration = Duration::from_secs(30);
@@ -78,19 +78,19 @@ fn visible(mut tasks: Vec<Task>) -> Vec<Task> {
 }
 
 fn view(store: &Store) -> Vec<Task> {
-    visible(store.all().unwrap_or_else(|e| {
+    visible(store.all::<Task>().unwrap_or_else(|e| {
         eprintln!("read local db: {e}");
         Vec::new()
     }))
 }
 
-fn push_pull(url: &str, local: &[Task]) -> Result<Vec<Task>, ureq::Error> {
+fn push_pull(url: &str, local: &Snapshot) -> Result<Snapshot, ureq::Error> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(HTTP_TIMEOUT))
         .build()
         .into();
     agent
-        .put(format!("{url}/tasks"))
+        .put(format!("{url}/sync"))
         .send_json(local)?
         .body_mut()
         .read_json()
@@ -159,7 +159,7 @@ impl TodoApp {
         }) else {
             return;
         };
-        let local = match store.lock().unwrap().all() {
+        let local = match store.lock().unwrap().snapshot() {
             Ok(local) => local,
             Err(e) => return eprintln!("sync: read local db: {e}"),
         };
@@ -173,7 +173,7 @@ impl TodoApp {
         };
         let tasks = {
             let mut store = store.lock().unwrap();
-            if let Err(e) = store.merge_in(remote) {
+            if let Err(e) = store.merge_snapshot(remote) {
                 return eprintln!("sync: merge failed: {e}");
             }
             view(&store)
