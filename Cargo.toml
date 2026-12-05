@@ -1,8 +1,14 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["vendor"]
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
+
+# xattr 0.2.3 (from gpui via zed-async-tar) reads libc::ENOATTR, which libc 0.2.190
+# removed on Linux. The vendored copy uses ENODATA there. Remove when gpui moves to xattr 1.x.
+[patch.crates-io]
+xattr = { path = "vendor/xattr" }
