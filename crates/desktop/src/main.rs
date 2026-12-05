@@ -103,11 +103,8 @@ impl TodoApp {
         .ok();
     }
 
-    fn toggle(&mut self, id: TaskId, cx: &mut Context<Self>) {
-        let Some(mut task) = self.tasks.iter().find(|t| t.id == id).cloned() else {
-            return;
-        };
-        task.done = !task.done;
+    /// The one path every local edit takes: stamp, persist, refresh the view, sync.
+    fn save(&mut self, mut task: Task, cx: &mut Context<Self>) {
         task.updated_at = chrono::Utc::now();
         let mut store = self.store.lock().unwrap();
         if let Err(e) = store.merge_in([task]) {
@@ -120,6 +117,18 @@ impl TodoApp {
             cx.spawn(async move |this, cx| Self::sync_once(&this, cx).await)
                 .detach();
         }
+    }
+
+    fn edit(&mut self, id: TaskId, f: impl FnOnce(&mut Task), cx: &mut Context<Self>) {
+        let Some(mut task) = self.tasks.iter().find(|t| t.id == id).cloned() else {
+            return;
+        };
+        f(&mut task);
+        self.save(task, cx);
+    }
+
+    fn toggle(&mut self, id: TaskId, cx: &mut Context<Self>) {
+        self.edit(id, |t| t.done = !t.done, cx);
     }
 }
 
