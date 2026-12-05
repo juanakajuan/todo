@@ -10,7 +10,7 @@ use gpui::{
     div, prelude::*, px, size,
 };
 use theme::{ActiveTheme, Theme};
-use todo_core::Task;
+use todo_core::{Task, TaskId};
 use todo_store::Store;
 
 const SYNC_INTERVAL: Duration = Duration::from_secs(30);
@@ -50,7 +50,11 @@ fn push_pull(url: &str, local: &[Task]) -> Result<Vec<Task>, ureq::Error> {
 impl TodoApp {
     fn new(store: Store, server: Option<String>, cx: &mut Context<Self>) -> Self {
         let tasks = view(&store);
-        let app = Self { store: Arc::new(Mutex::new(store)), server, tasks };
+        let app = Self {
+            store: Arc::new(Mutex::new(store)),
+            server,
+            tasks,
+        };
         if app.server.is_none() {
             eprintln!("TODO_SERVER_URL not set, running local-only");
         } else {
@@ -67,9 +71,9 @@ impl TodoApp {
 
     /// The mutex is never held across the HTTP call, so local edits stay responsive offline.
     async fn sync_once(this: &WeakEntity<Self>, cx: &mut AsyncApp) {
-        let Ok(Some((store, url))) =
-            this.read_with(cx, |app, _| app.server.clone().map(|u| (app.store.clone(), u)))
-        else {
+        let Ok(Some((store, url))) = this.read_with(cx, |app, _| {
+            app.server.clone().map(|u| (app.store.clone(), u))
+        }) else {
             return;
         };
         let local = match store.lock().unwrap().all() {
@@ -98,8 +102,10 @@ impl TodoApp {
         .ok();
     }
 
-    fn toggle(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let mut task = self.tasks[ix].clone();
+    fn toggle(&mut self, id: TaskId, cx: &mut Context<Self>) {
+        let Some(mut task) = self.tasks.iter().find(|t| t.id == id).cloned() else {
+            return;
+        };
         task.done = !task.done;
         task.updated_at = chrono::Utc::now();
         let mut store = self.store.lock().unwrap();
@@ -110,7 +116,8 @@ impl TodoApp {
         drop(store);
         cx.notify();
         if self.server.is_some() {
-            cx.spawn(async move |this, cx| Self::sync_once(&this, cx).await).detach();
+            cx.spawn(async move |this, cx| Self::sync_once(&this, cx).await)
+                .detach();
         }
     }
 }
@@ -131,6 +138,7 @@ impl Render for TodoApp {
                 d.child(div().text_color(theme.text_muted).child("No tasks"))
             })
             .children(self.tasks.iter().enumerate().map(|(ix, task)| {
+                let id = task.id;
                 div()
                     .id(ix)
                     .flex()
@@ -145,7 +153,7 @@ impl Render for TodoApp {
                     .hover(|s| s.bg(theme.surface_hover))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle(ix, cx);
+                        this.toggle(id, cx);
                     }))
                     .child(
                         div()
