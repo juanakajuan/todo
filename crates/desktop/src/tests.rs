@@ -1,6 +1,7 @@
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use todo_core::{INBOX, Task};
+use todo_core::{INBOX, List, ListId, Task};
 use todo_store::Store;
+use uuid::Uuid;
 
 use crate::{TodoApp, bind_keys, theme::Theme};
 
@@ -180,4 +181,186 @@ fn browsing_keys_are_text_while_typing_and_escape_keeps_the_draft(cx: &mut TestA
     assert!(!task(&app, cx, "a").done);
     cx.simulate_keystrokes("secondary-n enter");
     assert_eq!(titles(&app, cx), ["a", "j k space"]);
+}
+
+fn lists(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> Vec<List> {
+    app.read_with(cx, |app, _| {
+        app.store.lock().unwrap().all::<List>().unwrap()
+    })
+}
+
+fn list(app: &Entity<TodoApp>, cx: &mut VisualTestContext, name: &str) -> List {
+    lists(app, cx)
+        .into_iter()
+        .find(|l| l.name == name)
+        .unwrap_or_else(|| panic!("no list named {name:?}"))
+}
+
+fn current(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> ListId {
+    app.read_with(cx, |app, _| app.current)
+}
+
+fn sidebar(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> Vec<String> {
+    app.read_with(cx, |app, _| {
+        app.sidebar().into_iter().map(|(_, name)| name).collect()
+    })
+}
+
+fn create_list(app: &Entity<TodoApp>, cx: &mut VisualTestContext, name: &str) {
+    cx.simulate_keystrokes("secondary-shift-n");
+    cx.simulate_input(name);
+    cx.simulate_keystrokes("enter escape");
+    let shown = app.read_with(cx, |app, _| app.list_name(app.current).to_owned());
+    assert_eq!(shown, name);
+}
+
+fn add_task(cx: &mut VisualTestContext, title: &str) {
+    cx.simulate_keystrokes("secondary-n");
+    cx.simulate_input(title);
+    cx.simulate_keystrokes("enter escape");
+}
+
+#[gpui::test]
+fn creating_a_list_with_the_keyboard_makes_it_current(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    assert_eq!(current(&app, cx), INBOX);
+    cx.simulate_keystrokes("secondary-shift-n");
+    cx.simulate_input("Home");
+    cx.simulate_keystrokes("enter");
+    let home = list(&app, cx, "Home");
+    assert!(!home.deleted);
+    assert_eq!(current(&app, cx), home.id);
+    assert_eq!(sidebar(&app, cx), ["Inbox", "Home"]);
+}
+
+#[gpui::test]
+fn blank_list_names_are_ignored_and_escape_leaves_the_input(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    cx.simulate_keystrokes("secondary-shift-n");
+    cx.simulate_input("   ");
+    cx.simulate_keystrokes("enter");
+    assert!(lists(&app, cx).is_empty());
+    cx.simulate_keystrokes("escape secondary-n");
+    cx.simulate_input("a");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(titles(&app, cx), ["a"]);
+}
+
+#[gpui::test]
+fn tasks_are_added_to_the_current_list_and_not_shown_in_inbox(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["inbox task"]);
+    create_list(&app, cx, "Home");
+    add_task(cx, "milk");
+    let home = list(&app, cx, "Home");
+    assert_eq!(task(&app, cx, "milk").list_id, home.id);
+    assert_eq!(titles(&app, cx), ["milk"]);
+    cx.simulate_keystrokes("secondary-1");
+    assert_eq!(current(&app, cx), INBOX);
+    assert_eq!(titles(&app, cx), ["inbox task"]);
+}
+
+#[gpui::test]
+fn secondary_digits_select_sidebar_entries_sorted_by_name(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    create_list(&app, cx, "Work");
+    create_list(&app, cx, "Home");
+    assert_eq!(sidebar(&app, cx), ["Inbox", "Home", "Work"]);
+    cx.simulate_keystrokes("secondary-1");
+    assert_eq!(current(&app, cx), INBOX);
+    cx.simulate_keystrokes("secondary-3");
+    assert_eq!(current(&app, cx), list(&app, cx, "Work").id);
+    cx.simulate_keystrokes("secondary-2");
+    assert_eq!(current(&app, cx), list(&app, cx, "Home").id);
+    cx.simulate_keystrokes("secondary-9");
+    assert_eq!(current(&app, cx), list(&app, cx, "Home").id);
+}
+
+#[gpui::test]
+fn switching_lists_resets_the_task_selection(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["a"]);
+    cx.simulate_keystrokes("j");
+    assert_eq!(selected_title(&app, cx).as_deref(), Some("a"));
+    create_list(&app, cx, "Home");
+    assert_eq!(selected_title(&app, cx), None);
+    cx.simulate_keystrokes("secondary-1");
+    assert_eq!(selected_title(&app, cx), None);
+}
+
+#[gpui::test]
+fn secondary_r_renames_the_current_list_and_escape_cancels(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    create_list(&app, cx, "Home");
+    let before = list(&app, cx, "Home");
+    cx.simulate_keystrokes("secondary-r secondary-a");
+    cx.simulate_input("Nope");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(lists(&app, cx), std::slice::from_ref(&before));
+
+    cx.simulate_keystrokes("secondary-r secondary-a");
+    cx.simulate_input("House");
+    cx.simulate_keystrokes("enter");
+    let after = list(&app, cx, "House");
+    assert_eq!(after.id, before.id);
+    assert!(after.updated_at > before.updated_at);
+    assert_eq!(sidebar(&app, cx), ["Inbox", "House"]);
+    assert_eq!(current(&app, cx), before.id);
+}
+
+#[gpui::test]
+fn inbox_cannot_be_renamed_or_deleted(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["a"]);
+    cx.simulate_keystrokes("secondary-r");
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("enter secondary-shift-backspace");
+    assert_eq!(current(&app, cx), INBOX);
+    assert!(lists(&app, cx).is_empty());
+    assert_eq!(titles(&app, cx), ["a"]);
+    assert!(!task(&app, cx, "a").deleted);
+}
+
+#[gpui::test]
+fn deleting_a_list_tombstones_it_and_its_tasks_and_returns_to_inbox(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["keep"]);
+    create_list(&app, cx, "Home");
+    create_list(&app, cx, "Work");
+    add_task(cx, "work task");
+    cx.simulate_keystrokes("secondary-2");
+    add_task(cx, "milk");
+    add_task(cx, "eggs");
+    cx.simulate_keystrokes("secondary-shift-backspace");
+
+    assert_eq!(current(&app, cx), INBOX);
+    assert!(list(&app, cx, "Home").deleted);
+    assert!(!list(&app, cx, "Work").deleted);
+    assert!(task(&app, cx, "milk").deleted && task(&app, cx, "eggs").deleted);
+    assert!(!task(&app, cx, "work task").deleted && !task(&app, cx, "keep").deleted);
+    assert_eq!(sidebar(&app, cx), ["Inbox", "Work"]);
+    assert_eq!(titles(&app, cx), ["keep"]);
+}
+
+#[gpui::test]
+fn a_task_in_a_missing_list_shows_in_inbox(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    let orphan = Task::new(ListId(Uuid::new_v4()), "orphan");
+    app.update(cx, |app, cx| app.save(orphan, cx));
+    assert_eq!(titles(&app, cx), ["orphan"]);
+
+    let gone = List::new("gone");
+    let stranded = Task::new(gone.id, "stranded");
+    app.update(cx, |app, cx| {
+        app.save_all(vec![stranded], vec![gone.clone()], cx)
+    });
+    assert_eq!(titles(&app, cx), ["orphan"]);
+    cx.simulate_keystrokes("secondary-2");
+    assert_eq!(titles(&app, cx), ["stranded"]);
+
+    let mut tombstone = gone;
+    tombstone.deleted = true;
+    app.update(cx, |app, cx| app.save_all(Vec::new(), vec![tombstone], cx));
+    assert_eq!(current(&app, cx), INBOX);
+    assert_eq!(titles(&app, cx), ["orphan", "stranded"]);
 }

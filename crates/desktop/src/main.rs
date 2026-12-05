@@ -7,13 +7,13 @@ use std::{
 };
 
 use gpui::{
-    App, Application, AsyncApp, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable,
-    KeyBinding, Subscription, WeakEntity, Window, WindowBounds, WindowOptions, actions, div,
-    prelude::*, px, size,
+    Action, App, Application, AsyncApp, Bounds, ClickEvent, Context, Entity, FocusHandle,
+    Focusable, KeyBinding, Subscription, WeakEntity, Window, WindowBounds, WindowOptions, actions,
+    div, prelude::*, px, size,
 };
 use input::{InputEvent, TextInput};
 use theme::{ActiveTheme, Theme};
-use todo_core::{INBOX, Snapshot, Task, TaskId};
+use todo_core::{INBOX, List, ListId, Snapshot, Task, TaskId};
 use todo_store::Store;
 
 const SYNC_INTERVAL: Duration = Duration::from_secs(30);
@@ -27,9 +27,17 @@ actions!(
         SelectPrev,
         ToggleSelected,
         EditSelected,
-        DeleteSelected
+        DeleteSelected,
+        NewList,
+        RenameList,
+        DeleteList
     ]
 );
+
+/// Select the Nth sidebar entry, zero-based.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = todo, no_json)]
+struct SelectList(usize);
 
 /// The context a keystroke is dispatched in, so a key bound for browsing never fires while typing.
 const CONTEXT: &str = "Todo";
@@ -39,6 +47,7 @@ fn bind_keys(cx: &mut App) {
     let browsing = Some("Browsing");
     cx.bind_keys([
         KeyBinding::new("secondary-n", FocusAdd, Some(CONTEXT)),
+        KeyBinding::new("secondary-shift-n", NewList, Some(CONTEXT)),
         KeyBinding::new("down", SelectNext, browsing),
         KeyBinding::new("j", SelectNext, browsing),
         KeyBinding::new("up", SelectPrev, browsing),
@@ -48,7 +57,13 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("backspace", DeleteSelected, browsing),
         KeyBinding::new("delete", DeleteSelected, browsing),
         KeyBinding::new("secondary-backspace", DeleteSelected, browsing),
+        KeyBinding::new("secondary-r", RenameList, browsing),
+        KeyBinding::new("secondary-shift-backspace", DeleteList, browsing),
     ]);
+    cx.bind_keys(
+        (0..9)
+            .map(|ix| KeyBinding::new(&format!("secondary-{}", ix + 1), SelectList(ix), browsing)),
+    );
 }
 
 enum Mode {
@@ -59,29 +74,55 @@ enum Mode {
         input: Entity<TextInput>,
         _subscriptions: [Subscription; 2],
     },
+    AddingList,
+    RenamingList {
+        id: ListId,
+        input: Entity<TextInput>,
+        _subscriptions: [Subscription; 2],
+    },
 }
 
 struct TodoApp {
     store: Arc<Mutex<Store>>,
     server: Option<String>,
+    /// Every live task, whichever list it is in.
+    live: Vec<Task>,
+    /// Live lists sorted by name. Inbox is not one of them.
+    lists: Vec<List>,
+    current: ListId,
+    /// The tasks shown for `current`.
     tasks: Vec<Task>,
     mode: Mode,
     focus_handle: FocusHandle,
     add_input: Entity<TextInput>,
+    new_list_input: Entity<TextInput>,
     selected: Option<TaskId>,
 }
 
-fn visible(mut tasks: Vec<Task>) -> Vec<Task> {
-    tasks.retain(|t| !t.deleted);
+/// A task whose list is gone (deleted on another device) belongs to Inbox, so it is never lost.
+fn home(list_id: ListId, lists: &[List]) -> ListId {
+    if lists.iter().any(|l| l.id == list_id) {
+        list_id
+    } else {
+        INBOX
+    }
+}
+
+fn shown(live: &[Task], lists: &[List], current: ListId) -> Vec<Task> {
+    let mut tasks: Vec<Task> = live
+        .iter()
+        .filter(|t| home(t.list_id, lists) == current)
+        .cloned()
+        .collect();
     tasks.sort_by(|a, b| (a.done, &a.title).cmp(&(b.done, &b.title)));
     tasks
 }
 
-fn view(store: &Store) -> Vec<Task> {
-    visible(store.all::<Task>().unwrap_or_else(|e| {
+fn load(store: &Store) -> Snapshot {
+    store.snapshot().unwrap_or_else(|e| {
         eprintln!("read local db: {e}");
-        Vec::new()
-    }))
+        Snapshot::default()
+    })
 }
 
 fn push_pull(url: &str, local: &Snapshot) -> Result<Snapshot, ureq::Error> {
@@ -103,7 +144,7 @@ impl TodoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let tasks = view(&store);
+        let snapshot = load(&store);
         let add_input = cx.new(|cx| TextInput::new("Add a task", "", cx));
         cx.subscribe_in(
             &add_input,
@@ -127,17 +168,53 @@ impl TodoApp {
             }
         })
         .detach();
+        let new_list_input = cx.new(|cx| TextInput::new("New list", "", cx));
+        cx.subscribe_in(
+            &new_list_input,
+            window,
+            |this, _, event, window, cx| match event {
+                InputEvent::Submit => this.submit_new_list(cx),
+                InputEvent::Cancel => this.leave_new_list(window, cx),
+            },
+        )
+        .detach();
+        cx.on_focus_in(
+            &new_list_input.focus_handle(cx),
+            window,
+            |this, window, cx| {
+                this.finish_edit(true, window, cx);
+                this.mode = Mode::AddingList;
+                cx.notify();
+            },
+        )
+        .detach();
+        cx.on_focus_out(
+            &new_list_input.focus_handle(cx),
+            window,
+            |this, _, _, cx| {
+                if matches!(this.mode, Mode::AddingList) {
+                    this.mode = Mode::Browsing;
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle);
-        let app = Self {
+        let mut app = Self {
             store: Arc::new(Mutex::new(store)),
             server,
-            tasks,
+            live: Vec::new(),
+            lists: Vec::new(),
+            current: INBOX,
+            tasks: Vec::new(),
             mode: Mode::Browsing,
             focus_handle,
             add_input,
+            new_list_input,
             selected: None,
         };
+        app.refresh(snapshot);
         if app.server.is_none() {
             eprintln!("TODO_SERVER_URL not set, running local-only");
         } else {
@@ -171,34 +248,56 @@ impl TodoApp {
             Ok(remote) => remote,
             Err(e) => return eprintln!("sync failed: {e}"),
         };
-        let tasks = {
+        let snapshot = {
             let mut store = store.lock().unwrap();
             if let Err(e) = store.merge_snapshot(remote) {
                 return eprintln!("sync: merge failed: {e}");
             }
-            view(&store)
+            load(&store)
         };
         this.update(cx, |app, cx| {
-            app.tasks = tasks;
+            app.refresh(snapshot);
             cx.notify();
         })
         .ok();
     }
 
-    /// The one path every local edit takes: stamp, persist, refresh the view, sync.
-    fn save(&mut self, mut task: Task, cx: &mut Context<Self>) {
-        task.updated_at = chrono::Utc::now();
-        let mut store = self.store.lock().unwrap();
-        if let Err(e) = store.merge_in([task]) {
-            return eprintln!("save task: {e}");
+    /// Replaces the view with a snapshot of the store. A current list that no longer
+    /// exists (deleted here or on another device) falls back to Inbox.
+    fn refresh(&mut self, snapshot: Snapshot) {
+        self.live = snapshot.tasks.into_iter().filter(|t| !t.deleted).collect();
+        self.lists = snapshot.lists.into_iter().filter(|l| !l.deleted).collect();
+        self.lists
+            .sort_by(|a, b| (&a.name, a.id).cmp(&(&b.name, b.id)));
+        if home(self.current, &self.lists) != self.current {
+            self.current = INBOX;
+            self.selected = None;
         }
-        self.tasks = view(&store);
+        self.tasks = shown(&self.live, &self.lists, self.current);
+    }
+
+    /// The one path every local edit takes: stamp, persist, refresh the view, sync.
+    /// Tasks and lists go in one transaction, so deleting a list is atomic with its tasks.
+    fn save_all(&mut self, mut tasks: Vec<Task>, mut lists: Vec<List>, cx: &mut Context<Self>) {
+        let now = chrono::Utc::now();
+        tasks.iter_mut().for_each(|t| t.updated_at = now);
+        lists.iter_mut().for_each(|l| l.updated_at = now);
+        let mut store = self.store.lock().unwrap();
+        if let Err(e) = store.merge_snapshot(Snapshot { tasks, lists }) {
+            return eprintln!("save: {e}");
+        }
+        let snapshot = load(&store);
         drop(store);
+        self.refresh(snapshot);
         cx.notify();
         if self.server.is_some() {
             cx.spawn(async move |this, cx| Self::sync_once(&this, cx).await)
                 .detach();
         }
+    }
+
+    fn save(&mut self, task: Task, cx: &mut Context<Self>) {
+        self.save_all(vec![task], Vec::new(), cx);
     }
 
     fn edit(&mut self, id: TaskId, f: impl FnOnce(&mut Task), cx: &mut Context<Self>) {
@@ -228,9 +327,113 @@ impl TodoApp {
             return;
         }
         self.add_input.update(cx, |input, cx| input.clear(cx));
-        let task = Task::new(INBOX, title);
+        let task = Task::new(self.current, title);
         self.selected = Some(task.id);
         self.save(task, cx);
+    }
+
+    fn list_name(&self, id: ListId) -> &str {
+        self.lists
+            .iter()
+            .find(|l| l.id == id)
+            .map_or("Inbox", |l| &l.name)
+    }
+
+    /// Inbox first, then the live lists by name. The order `secondary-1`..`9` index into.
+    fn sidebar(&self) -> Vec<(ListId, String)> {
+        std::iter::once((INBOX, "Inbox".to_owned()))
+            .chain(self.lists.iter().map(|l| (l.id, l.name.clone())))
+            .collect()
+    }
+
+    fn switch_to(&mut self, id: ListId, cx: &mut Context<Self>) {
+        if self.current == id {
+            return;
+        }
+        self.current = id;
+        self.selected = None;
+        self.tasks = shown(&self.live, &self.lists, id);
+        cx.notify();
+    }
+
+    fn select_list(&mut self, action: &SelectList, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some((id, _)) = self.sidebar().get(action.0) {
+            self.switch_to(*id, cx);
+        }
+    }
+
+    fn new_list(&mut self, _: &NewList, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_edit(true, window, cx);
+        self.mode = Mode::AddingList;
+        window.focus(&self.new_list_input.focus_handle(cx));
+        cx.notify();
+    }
+
+    fn leave_new_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mode = Mode::Browsing;
+        window.focus(&self.focus_handle);
+        cx.notify();
+    }
+
+    fn submit_new_list(&mut self, cx: &mut Context<Self>) {
+        let name = self.new_list_input.read(cx).text().trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        self.new_list_input.update(cx, |input, cx| input.clear(cx));
+        let list = List::new(name);
+        let id = list.id;
+        self.save_all(Vec::new(), vec![list], cx);
+        self.switch_to(id, cx);
+    }
+
+    fn rename_list(&mut self, _: &RenameList, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_rename(self.current, window, cx);
+    }
+
+    fn start_rename(&mut self, id: ListId, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_edit(true, window, cx);
+        let Some(name) = self
+            .lists
+            .iter()
+            .find(|l| l.id == id)
+            .map(|l| l.name.clone())
+        else {
+            return;
+        };
+        let input = cx.new(|cx| TextInput::new("", &name, cx));
+        let events = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+            InputEvent::Submit => this.finish_edit(true, window, cx),
+            InputEvent::Cancel => this.finish_edit(false, window, cx),
+        });
+        let blur = cx.on_focus_out(&input.focus_handle(cx), window, |this, _, window, cx| {
+            this.finish_edit(true, window, cx)
+        });
+        window.focus(&input.focus_handle(cx));
+        self.mode = Mode::RenamingList {
+            id,
+            input,
+            _subscriptions: [events, blur],
+        };
+        cx.notify();
+    }
+
+    fn delete_list(&mut self, _: &DeleteList, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut list) = self.lists.iter().find(|l| l.id == self.current).cloned() else {
+            return;
+        };
+        list.deleted = true;
+        let tasks = self
+            .live
+            .iter()
+            .filter(|t| t.list_id == list.id)
+            .cloned()
+            .map(|mut t| {
+                t.deleted = true;
+                t
+            })
+            .collect();
+        self.save_all(tasks, vec![list], cx);
     }
 
     fn toggle(&mut self, id: TaskId, cx: &mut Context<Self>) {
@@ -312,15 +515,31 @@ impl TodoApp {
         cx.notify();
     }
 
-    /// A no-op outside Editing, so blur and Enter can both end an edit without double-saving.
+    /// A no-op outside Editing and RenamingList, so blur and Enter can both end an edit without double-saving.
     fn finish_edit(&mut self, commit: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Mode::Editing { id, input, .. } = std::mem::replace(&mut self.mode, Mode::Browsing)
-        else {
-            return;
-        };
-        let title = input.read(cx).text().trim().to_owned();
-        if commit && !title.is_empty() {
-            self.edit(id, |t| t.title = title, cx);
+        match std::mem::replace(&mut self.mode, Mode::Browsing) {
+            Mode::Editing { id, input, .. } => {
+                let title = input.read(cx).text().trim().to_owned();
+                if commit && !title.is_empty() {
+                    self.edit(id, |t| t.title = title, cx);
+                }
+            }
+            Mode::RenamingList { id, input, .. } => {
+                let name = input.read(cx).text().trim().to_owned();
+                let list = self.lists.iter().find(|l| l.id == id).cloned();
+                if let Some(mut list) = list
+                    && commit
+                    && !name.is_empty()
+                    && name != list.name
+                {
+                    list.name = name;
+                    self.save_all(Vec::new(), vec![list], cx);
+                }
+            }
+            other => {
+                self.mode = other;
+                return;
+            }
         }
         window.focus(&self.focus_handle);
         cx.notify();
@@ -334,6 +553,8 @@ impl Render for TodoApp {
             Mode::Browsing => "Browsing",
             Mode::Adding => "Adding",
             Mode::Editing { .. } => "Editing",
+            Mode::AddingList => "AddingList",
+            Mode::RenamingList { .. } => "RenamingList",
         };
         div()
             .key_context(format!("{CONTEXT} {mode_context}").as_str())
@@ -344,14 +565,96 @@ impl Render for TodoApp {
             .on_action(cx.listener(Self::toggle_selected))
             .on_action(cx.listener(Self::edit_selected))
             .on_action(cx.listener(Self::delete_selected))
+            .on_action(cx.listener(Self::select_list))
+            .on_action(cx.listener(Self::new_list))
+            .on_action(cx.listener(Self::rename_list))
+            .on_action(cx.listener(Self::delete_list))
             .size_full()
+            .flex()
+            .bg(theme.background)
+            .text_color(theme.text)
+            .child(self.render_sidebar(cx))
+            .child(self.render_tasks(cx))
+    }
+}
+
+impl TodoApp {
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .w(px(180.))
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_3()
+            .bg(theme.surface)
+            .border_r_1()
+            .border_color(theme.border)
+            .children(
+                self.sidebar()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(ix, (id, name))| {
+                        let current = id == self.current;
+                        div()
+                            .id(("list", ix))
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .when(current, |d| {
+                                d.bg(theme.surface_hover).text_color(theme.accent)
+                            })
+                            .hover(|s| s.bg(theme.surface_hover))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                                this.switch_to(id, cx);
+                                if event.click_count() >= 2 {
+                                    this.start_rename(id, window, cx);
+                                }
+                            }))
+                            .child(match &self.mode {
+                                Mode::RenamingList {
+                                    id: renaming,
+                                    input,
+                                    ..
+                                } if *renaming == id => div().child(input.clone()),
+                                _ => div().child(name),
+                            })
+                    }),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .bg(theme.background)
+                    .border_1()
+                    .border_color(if matches!(self.mode, Mode::AddingList) {
+                        theme.accent
+                    } else {
+                        theme.border
+                    })
+                    .child(self.new_list_input.clone()),
+            )
+    }
+
+    fn render_tasks(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .flex_1()
+            .h_full()
             .flex()
             .flex_col()
             .gap_2()
             .p_4()
-            .bg(theme.background)
-            .text_color(theme.text)
-            .child(div().text_xl().pb_2().child("Inbox"))
+            .child(
+                div()
+                    .text_xl()
+                    .pb_2()
+                    .child(self.list_name(self.current).to_owned()),
+            )
             .child(
                 div()
                     .px_3()
@@ -436,7 +739,7 @@ fn main() {
     Application::new().run(|cx: &mut App| {
         cx.set_global(Theme::dark());
         bind_keys(cx);
-        let bounds = Bounds::centered(None, size(px(420.), px(560.)), cx);
+        let bounds = Bounds::centered(None, size(px(680.), px(560.)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
