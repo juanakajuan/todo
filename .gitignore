@@ -4,3 +4,4 @@ target/
 
 xcuserdata/
 ios/build/
+ios/Local.xcconfig

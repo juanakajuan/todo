@@ -1,0 +1,4 @@
+// Signing for device builds. The team id stays out of the public repo:
+// put `DEVELOPMENT_TEAM = <your team id>` in ios/Local.xcconfig (gitignored).
+CODE_SIGN_STYLE = Automatic
+#include? "Local.xcconfig"
