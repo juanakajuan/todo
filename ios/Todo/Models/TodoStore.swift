@@ -12,6 +12,8 @@ final class TodoStore {
     var context: ModelContext { container.mainContext }
     /// Called after each local edit (not after a sync merge) so the sync service can schedule a push.
     var didEdit: () -> Void = {}
+    /// Called after every save, local edit or sync merge, so derived state (widget, reminders) follows.
+    var didChange: () -> Void = {}
     private let now: () -> Date
 
     init(container: ModelContainer, now: @escaping () -> Date = Date.init) {
@@ -52,6 +54,7 @@ final class TodoStore {
             }
         }
         try context.save()
+        didChange()
     }
 
     // MARK: Edits
@@ -60,6 +63,7 @@ final class TodoStore {
 
     private func commit() {
         do { try context.save() } catch { assertionFailure("save failed: \(error)") }
+        didChange()
         didEdit()
     }
 

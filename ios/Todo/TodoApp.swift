@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import WidgetKit
 
 @main
 struct TodoApp: App {
@@ -11,10 +12,11 @@ struct TodoApp: App {
         let env = ProcessInfo.processInfo.environment
         // UI tests and the unit-test host start from an empty database and never touch the saved one.
         let inMemory = env["TODO_IN_MEMORY"] != nil || env["XCTestConfigurationFilePath"] != nil
-        let container = try! ModelContainer(
-            for: TaskItem.self, TaskList.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: inMemory))
+        let container = try! Storage.appContainer(inMemory: inMemory)
         let store = TodoStore(container: container)
+        if !inMemory {
+            store.didChange = { WidgetCenter.shared.reloadAllTimelines() }
+        }
         self.container = container
         _store = State(initialValue: store)
         _sync = State(initialValue: SyncService(store: store))

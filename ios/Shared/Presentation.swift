@@ -59,3 +59,12 @@ func dueLabel(
     default: return DueLabel(text: date, urgency: .later)
     }
 }
+
+/// Live, undone tasks due `today` or earlier, in display order. The widget uses it.
+func dueNow(_ tasks: [TaskItem], today: CalendarDay) -> [TaskItem] {
+    displayOrder(
+        tasks.filter { task in
+            guard !task.deleted, !task.done, let due = task.due else { return false }
+            return due <= today
+        })
+}
