@@ -669,7 +669,7 @@ impl TodoApp {
                                 },
                             )),
                     )
-                    .children(scrollbar(&self.sidebar_scroll, theme)),
+                    .children(scrollbar(&self.sidebar_scroll, px(-9.), theme)),
             )
             .child(
                 div()
@@ -689,7 +689,7 @@ impl TodoApp {
 
     fn render_tasks(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let task_bar = scrollbar(&self.task_scroll, theme);
+        let task_bar = scrollbar(&self.task_scroll, px(-12.), theme);
         let today = self.today();
         div()
             .flex_1()
@@ -857,10 +857,11 @@ struct AppHub(Entity<Hub>);
 
 impl Global for AppHub {}
 
-/// A thin scrollbar thumb over the right edge of a container tracked by `handle`. GPUI's
+/// A thin scrollbar thumb at the right edge of a container tracked by `handle`. A negative
+/// `right` puts it in the parent's padding, clear of the content. GPUI's
 /// `div` draws none. It reads the handle's last layout; GPUI re-renders the view on each
 /// scroll, so the thumb follows. `None` when the content fits.
-fn scrollbar(handle: &ScrollHandle, theme: &Theme) -> Option<gpui::Div> {
+fn scrollbar(handle: &ScrollHandle, right: Pixels, theme: &Theme) -> Option<gpui::Div> {
     let (top, height) = thumb(
         handle.bounds().size.height,
         handle.max_offset().height,
@@ -870,7 +871,7 @@ fn scrollbar(handle: &ScrollHandle, theme: &Theme) -> Option<gpui::Div> {
         div()
             .absolute()
             .top(top)
-            .right(px(2.))
+            .right(right)
             .w(px(6.))
             .h(height)
             .rounded_full()
