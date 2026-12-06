@@ -1,0 +1,160 @@
+import SwiftData
+import SwiftUI
+
+struct TaskListView: View {
+    let ref: ListRef
+
+    @Environment(TodoStore.self) private var store
+    @Environment(SyncService.self) private var sync
+    @Environment(\.dismiss) private var dismiss
+    @Query private var allLists: [TaskList]
+    @Query private var allTasks: [TaskItem]
+
+    @State private var draft = ""
+    @State private var editing: TaskItem?
+    @State private var dueTarget: TaskItem?
+    @FocusState private var quickAddFocused: Bool
+
+    private var liveLists: [TaskList] { allLists.filter { !$0.deleted } }
+
+    private var title: String {
+        switch ref {
+        case .inbox: "Inbox"
+        case .list(let id): liveLists.first { $0.id == id }?.name ?? "List"
+        }
+    }
+
+    private var tasks: [TaskItem] {
+        let live = Set(liveLists.map(\.id))
+        return displayOrder(
+            allTasks.filter { !$0.deleted && home(of: $0.listID, liveLists: live) == ref.id })
+    }
+
+    var body: some View {
+        let tasks = tasks
+        let today = CalendarDay(Date())
+        List {
+            ForEach(tasks) { task in
+                TaskRow(task: task, today: today, onToggle: { toggle(task) }, onEdit: { editing = task })
+                    .listRowBackground(Theme.surface)
+                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                        Button(
+                            task.done ? "Undo" : "Done",
+                            systemImage: task.done ? "arrow.uturn.backward" : "checkmark"
+                        ) { toggle(task) }
+                        .tint(Theme.accent)
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button("Delete", systemImage: "trash", role: .destructive) {
+                            store.delete(task)
+                        }
+                        .tint(Theme.danger)
+                        Button("Due", systemImage: "calendar") { dueTarget = task }
+                            .tint(.orange)
+                    }
+            }
+        }
+        .themedList()
+        .overlay {
+            if tasks.isEmpty {
+                ContentUnavailableView("No Tasks", systemImage: "checklist")
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.large)
+        .refreshable { await sync.sync() }
+        .safeAreaInset(edge: .bottom) { quickAdd }
+        .sheet(item: $editing) { EditTaskSheet(task: $0) }
+        .sheet(item: $dueTarget) { DueSheet(task: $0) }
+        .onChange(of: liveLists.contains { $0.id == ref.id } || ref == .inbox) { _, exists in
+            if !exists { dismiss() }
+        }
+    }
+
+    private var quickAdd: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "plus.circle.fill").foregroundStyle(Theme.accent).font(.title3)
+            TextField("New task", text: $draft)
+                .focused($quickAddFocused)
+                .submitLabel(.send)
+                .onSubmit(submit)
+                .accessibilityIdentifier("quickAdd")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Theme.surface, in: Capsule())
+        .overlay(Capsule().stroke(Theme.border))
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private func submit() {
+        store.addTask(title: draft, in: ref.id)
+        draft = ""
+        // Return dismisses the keyboard by default; keep it up for the next task.
+        quickAddFocused = true
+    }
+
+    private func toggle(_ task: TaskItem) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        store.setDone(task, !task.done)
+    }
+}
+
+struct TaskRow: View {
+    let task: TaskItem
+    let today: CalendarDay
+    let onToggle: () -> Void
+    let onEdit: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Button(action: onToggle) {
+                Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
+                    .font(.title2)
+                    .foregroundStyle(task.done ? Theme.accent : Theme.textMuted)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(task.done ? "Mark not done" : "Mark done")
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(task.title)
+                    .strikethrough(task.done)
+                    .foregroundStyle(task.done ? Theme.textMuted : Theme.text)
+                if let due = task.due {
+                    let label = dueLabel(for: due, today: today)
+                    Text(label.text)
+                        .font(.caption)
+                        .foregroundStyle(color(label.urgency))
+                }
+            }
+            Spacer(minLength: 0)
+            if task.priority != .none {
+                Image(systemName: "flag.fill")
+                    .font(.caption)
+                    .foregroundStyle(flagColor(task.priority))
+                    .accessibilityLabel("\(task.priority.rawValue) priority")
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onEdit)
+    }
+
+    private func color(_ urgency: Urgency) -> Color {
+        if task.done { return Theme.textMuted }
+        switch urgency {
+        case .overdue: return Theme.danger
+        case .today: return Theme.accent
+        case .later: return Theme.textMuted
+        }
+    }
+
+    private func flagColor(_ priority: Priority) -> Color {
+        switch priority {
+        case .high: Theme.danger
+        case .medium: .orange
+        default: Theme.accent
+        }
+    }
+}

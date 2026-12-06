@@ -17,6 +17,13 @@ enum ServerConfig {
         return text.flatMap(normalize)
     }
 
+    static func isOverridden(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        defaults: UserDefaults = .standard
+    ) -> Bool {
+        environment[overrideKey] != nil || defaults.string(forKey: overrideKey) != nil
+    }
+
     /// `host:8787` and `http://host:8787/` both become `http://host:8787`. Empty is local-only.
     static func normalize(_ text: String) -> URL? {
         var text = text.trimmingCharacters(in: .whitespacesAndNewlines)

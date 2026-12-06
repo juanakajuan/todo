@@ -1,9 +1,11 @@
 import Foundation
+import Observation
 import SwiftData
 
 /// Every local read and write of tasks and lists. Edits are saved immediately with a fresh
 /// `updated_at`; deletes are tombstones, so they sync.
 @MainActor
+@Observable
 final class TodoStore {
     /// Held so the context never outlives its container.
     private let container: ModelContainer
@@ -17,7 +19,7 @@ final class TodoStore {
         self.now = now
     }
 
-    static let inbox = WireID.inbox.uuid
+    nonisolated static let inbox = WireID.inbox.uuid
 
     // MARK: Sync
 

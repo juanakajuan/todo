@@ -1,10 +1,53 @@
+import SwiftData
 import SwiftUI
 
 @main
 struct TodoApp: App {
+    private let container: ModelContainer
+    @State private var store: TodoStore
+    @State private var sync: SyncService
+
+    init() {
+        let env = ProcessInfo.processInfo.environment
+        // UI tests and the unit-test host start from an empty database and never touch the saved one.
+        let inMemory = env["TODO_IN_MEMORY"] != nil || env["XCTestConfigurationFilePath"] != nil
+        let container = try! ModelContainer(
+            for: TaskItem.self, TaskList.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: inMemory))
+        let store = TodoStore(container: container)
+        self.container = container
+        _store = State(initialValue: store)
+        _sync = State(initialValue: SyncService(store: store))
+    }
+
     var body: some Scene {
         WindowGroup {
-            Text("Todo")
+            RootView()
+                .environment(store)
+                .environment(sync)
+                .modelContainer(container)
+        }
+    }
+}
+
+struct RootView: View {
+    @Environment(SyncService.self) private var sync
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        NavigationStack {
+            ListsView()
+        }
+        .preferredColorScheme(.dark)
+        .tint(Theme.accent)
+        // Restarts whenever the scene changes phase: syncs on launch and on return to the
+        // foreground, then every 30s while active. Leaving the foreground cancels the loop.
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            while !Task.isCancelled {
+                await sync.sync()
+                try? await Task.sleep(for: .seconds(30))
+            }
         }
     }
 }
