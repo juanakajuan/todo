@@ -56,6 +56,8 @@ mac() {
   "$root/packaging/macos/bundle" "$root/target/release/desktop" "$root/target/macos"
   rm -rf "$installed"
   ditto "$root/target/macos/Todo.app" "$installed"
+  # The app claims its bundle id for notifications only if LaunchServices already knows it.
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$installed"
   if [[ $("$login_item" status) == on ]]; then
     "$login_item" on "$installed"
   fi
