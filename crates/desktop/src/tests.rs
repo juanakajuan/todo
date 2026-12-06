@@ -1,5 +1,5 @@
 use chrono::NaiveDate;
-use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+use gpui::{AppContext, Entity, TestAppContext, VisualTestContext, px};
 use todo_core::{INBOX, List, ListId, Task};
 use todo_store::Store;
 use uuid::Uuid;
@@ -525,4 +525,64 @@ fn due_notices_name_the_list_and_fire_once_per_due_date(cx: &mut TestAppContext)
     cx.simulate_keystrokes("enter");
     let notices = hub(&app, cx).read_with(cx, |hub, _| hub.due_notices());
     assert_eq!(notices[0].body, "Home · overdue");
+}
+
+fn seed_many(app: &Entity<TodoApp>, cx: &mut VisualTestContext, count: usize) {
+    let titles: Vec<String> = (0..count).map(|n| format!("task {n:02}")).collect();
+    seed(
+        app,
+        cx,
+        &titles.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
+    cx.run_until_parked();
+}
+
+fn assert_in_view(app: &Entity<TodoApp>, cx: &mut VisualTestContext, ix: usize) {
+    let (handle, selected) =
+        app.read_with(cx, |app, _| (app.task_scroll.clone(), app.selected_index()));
+    assert_eq!(selected, Some(ix));
+    let view = handle.bounds();
+    let row = handle.bounds_for_item(ix).expect("row was laid out");
+    let top = row.top() + handle.offset().y;
+    let bottom = row.bottom() + handle.offset().y;
+    assert!(
+        top >= view.top() && bottom <= view.bottom(),
+        "row {ix} spans {top:?}..{bottom:?}, view spans {:?}..{:?}",
+        view.top(),
+        view.bottom()
+    );
+}
+
+#[gpui::test]
+fn keyboard_selection_scrolls_the_task_list_to_the_selected_row(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed_many(&app, cx, 40);
+    let handle = app.read_with(cx, |app, _| app.task_scroll.clone());
+    assert!(
+        handle.max_offset().height > px(0.),
+        "the list must overflow the window"
+    );
+    cx.simulate_keystrokes("j");
+    assert_in_view(&app, cx, 0);
+    for ix in 1..40 {
+        cx.simulate_keystrokes("j");
+        assert_in_view(&app, cx, ix);
+    }
+    assert!(handle.offset().y < px(0.), "the list scrolled down");
+    for ix in (0..39).rev() {
+        cx.simulate_keystrokes("k");
+        assert_in_view(&app, cx, ix);
+    }
+    assert_eq!(handle.offset().y, px(0.), "back at the top");
+}
+
+#[gpui::test]
+fn a_task_added_below_the_fold_is_scrolled_into_view(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed_many(&app, cx, 40);
+    cx.simulate_keystrokes("secondary-n");
+    cx.simulate_input("zzz last");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_in_view(&app, cx, 40);
 }
