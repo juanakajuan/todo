@@ -927,6 +927,8 @@ fn show_window(cx: &mut App) {
 }
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    notify::use_bundle_identity();
     let store = Store::open(local_db_path()).expect("open local database");
     let server = server_url();
     let application = Application::new();
