@@ -1,29 +1,25 @@
 mod due;
+mod hub;
 mod input;
 mod notify;
 mod theme;
+mod tray;
 
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::sync::{Arc, Mutex};
 
-use chrono::{Local, NaiveDate, NaiveDateTime};
+use chrono::{NaiveDate, NaiveDateTime};
 use due::{DueError, Urgency, label, parse_due};
 use gpui::{
-    Action, App, Application, AsyncApp, Bounds, ClickEvent, Context, Entity, FocusHandle,
-    Focusable, KeyBinding, Subscription, WeakEntity, Window, WindowBounds, WindowOptions, actions,
-    div, prelude::*, px, size,
+    Action, App, Application, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable, Global,
+    KeyBinding, Subscription, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px,
+    size,
 };
+use hub::{Hub, HubEvent, load};
 use input::{InputEvent, TextInput};
-use notify::{Notice, notices, notifiable};
 use theme::{ActiveTheme, Theme};
 use todo_core::{INBOX, List, ListId, Snapshot, Task, TaskId};
 use todo_store::Store;
-
-const SYNC_INTERVAL: Duration = Duration::from_secs(30);
-const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
-const NOTIFY_INTERVAL: Duration = Duration::from_secs(60);
+use tray::Tray;
 
 actions!(
     todo,
@@ -98,8 +94,8 @@ enum Mode {
 }
 
 struct TodoApp {
+    hub: Entity<Hub>,
     store: Arc<Mutex<Store>>,
-    server: Option<String>,
     /// Every live task, whichever list it is in.
     live: Vec<Task>,
     /// Live lists sorted by name. Inbox is not one of them.
@@ -137,33 +133,21 @@ fn shown(live: &[Task], lists: &[List], current: ListId) -> Vec<Task> {
     tasks
 }
 
-fn load(store: &Store) -> Snapshot {
-    store.snapshot().unwrap_or_else(|e| {
-        eprintln!("read local db: {e}");
-        Snapshot::default()
-    })
-}
-
-fn push_pull(url: &str, local: &Snapshot) -> Result<Snapshot, ureq::Error> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(HTTP_TIMEOUT))
-        .build()
-        .into();
-    agent
-        .put(format!("{url}/sync"))
-        .send_json(local)?
-        .body_mut()
-        .read_json()
-}
-
 impl TodoApp {
-    fn new(
-        store: Store,
-        server: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let snapshot = load(&store);
+    fn new(hub: Entity<Hub>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (store, now) = {
+            let hub = hub.read(cx);
+            (hub.store.clone(), hub.now)
+        };
+        let snapshot = load(&store.lock().unwrap());
+        cx.subscribe(&hub, |this, _, event, cx| {
+            if matches!(event, HubEvent::Synced) {
+                let snapshot = load(&this.store.lock().unwrap());
+                this.refresh(snapshot);
+                cx.notify();
+            }
+        })
+        .detach();
         let add_input = cx.new(|cx| TextInput::new("Add a task", "", cx));
         cx.subscribe_in(
             &add_input,
@@ -221,8 +205,8 @@ impl TodoApp {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle);
         let mut app = Self {
-            store: Arc::new(Mutex::new(store)),
-            server,
+            hub,
+            store,
             live: Vec::new(),
             lists: Vec::new(),
             current: INBOX,
@@ -232,91 +216,10 @@ impl TodoApp {
             add_input,
             new_list_input,
             selected: None,
-            now: || Local::now().naive_local(),
+            now,
         };
         app.refresh(snapshot);
-        if app.server.is_none() {
-            eprintln!("TODO_SERVER_URL not set, running local-only");
-        } else {
-            cx.spawn(async move |this, cx| {
-                loop {
-                    Self::sync_once(&this, cx).await;
-                    cx.background_executor().timer(SYNC_INTERVAL).await;
-                }
-            })
-            .detach();
-        }
         app
-    }
-
-    /// Notices for tasks that became notifiable since the last call. Each (task, due date)
-    /// pair is recorded as it is returned, so a second call returns nothing for it.
-    fn due_notices(&self) -> Vec<Notice> {
-        let now = (self.now)();
-        let store = self.store.lock().unwrap();
-        let pending = notifiable(&self.live, now, |id, due| {
-            store.mark_notified(id, due).unwrap_or_else(|e| {
-                eprintln!("notify: record sent: {e}");
-                false
-            })
-        });
-        notices(&pending, now.date(), |t| self.list_name(t.list_id))
-    }
-
-    fn start_notifier(&self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            loop {
-                let Ok(notices) = this.read_with(cx, |app, _| app.due_notices()) else {
-                    return;
-                };
-                if !notices.is_empty() {
-                    cx.background_executor()
-                        .spawn(async move {
-                            for notice in notices {
-                                if let Err(e) = notice.send() {
-                                    eprintln!("notification failed: {e}");
-                                }
-                            }
-                        })
-                        .detach();
-                }
-                cx.background_executor().timer(NOTIFY_INTERVAL).await;
-            }
-        })
-        .detach();
-    }
-
-    /// The mutex is never held across the HTTP call, so local edits stay responsive offline.
-    async fn sync_once(this: &WeakEntity<Self>, cx: &mut AsyncApp) {
-        let Ok(Some((store, url))) = this.read_with(cx, |app, _| {
-            app.server.clone().map(|u| (app.store.clone(), u))
-        }) else {
-            return;
-        };
-        let local = match store.lock().unwrap().snapshot() {
-            Ok(local) => local,
-            Err(e) => return eprintln!("sync: read local db: {e}"),
-        };
-        let remote = cx
-            .background_executor()
-            .spawn(async move { push_pull(&url, &local) })
-            .await;
-        let remote = match remote {
-            Ok(remote) => remote,
-            Err(e) => return eprintln!("sync failed: {e}"),
-        };
-        let snapshot = {
-            let mut store = store.lock().unwrap();
-            if let Err(e) = store.merge_snapshot(remote) {
-                return eprintln!("sync: merge failed: {e}");
-            }
-            load(&store)
-        };
-        this.update(cx, |app, cx| {
-            app.refresh(snapshot);
-            cx.notify();
-        })
-        .ok();
     }
 
     /// Replaces the view with a snapshot of the store. A current list that no longer
@@ -351,10 +254,7 @@ impl TodoApp {
         drop(store);
         self.refresh(snapshot);
         cx.notify();
-        if self.server.is_some() {
-            cx.spawn(async move |this, cx| Self::sync_once(&this, cx).await)
-                .detach();
-        }
+        self.hub.update(cx, |hub, cx| hub.edited(cx));
     }
 
     fn save(&mut self, task: Task, cx: &mut Context<Self>) {
@@ -897,27 +797,60 @@ fn local_db_path() -> std::path::PathBuf {
     dir.join("todo.sqlite")
 }
 
+struct AppHub(Entity<Hub>);
+
+impl Global for AppHub {}
+
+fn open_window(hub: Entity<Hub>, cx: &mut App) {
+    let bounds = Bounds::centered(None, size(px(680.), px(560.)), cx);
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        },
+        |window, cx| cx.new(|cx| TodoApp::new(hub, window, cx)),
+    )
+    .unwrap();
+}
+
+/// Raises the open window, or opens a new one on the same hub.
+fn show_window(cx: &mut App) {
+    match cx.windows().first() {
+        Some(window) => {
+            window
+                .update(cx, |_, window, _| window.activate_window())
+                .ok();
+        }
+        None => open_window(cx.global::<AppHub>().0.clone(), cx),
+    }
+    cx.activate(true);
+}
+
 fn main() {
     let store = Store::open(local_db_path()).expect("open local database");
     let server = std::env::var("TODO_SERVER_URL").ok();
     Application::new().run(|cx: &mut App| {
         cx.set_global(Theme::dark());
         bind_keys(cx);
-        let bounds = Bounds::centered(None, size(px(680.), px(560.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
-            },
-            |window, cx| {
-                cx.new(|cx| {
-                    let app = TodoApp::new(store, server, window, cx);
-                    app.start_notifier(cx);
-                    app
-                })
-            },
-        )
-        .unwrap();
+        let tray = Tray::new();
+        let hub = cx.new(|cx| Hub::new(store, server, tray, cx));
+        cx.set_global(AppHub(hub.clone()));
+        cx.subscribe(&hub, |_, event, cx| {
+            if matches!(event, HubEvent::ShowRequested) {
+                show_window(cx);
+            }
+        })
+        .detach();
+        // With a tray the app outlives its window. Without one, nothing could reopen it.
+        if !hub.read(cx).has_tray() {
+            cx.on_window_closed(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+        }
+        open_window(hub, cx);
         cx.activate(true);
     });
 }

@@ -1,10 +1,10 @@
 use chrono::NaiveDate;
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use todo_core::{INBOX, List, ListId, Task};
 use todo_store::Store;
 use uuid::Uuid;
 
-use crate::{TodoApp, bind_keys, theme::Theme};
+use crate::{TodoApp, bind_keys, hub::Hub, theme::Theme};
 
 fn launch(cx: &mut TestAppContext) -> (Entity<TodoApp>, &mut VisualTestContext) {
     cx.update(|cx| {
@@ -12,12 +12,18 @@ fn launch(cx: &mut TestAppContext) -> (Entity<TodoApp>, &mut VisualTestContext) 
         bind_keys(cx);
     });
     let (app, cx) = cx.add_window_view(|window, cx| {
-        TodoApp::new(Store::open_in_memory().unwrap(), None, window, cx)
-    });
-    app.update(cx, |app, _| {
-        app.now = || date(2026, 12, 5).and_hms_opt(10, 0, 0).unwrap();
+        let hub = cx.new(|cx| {
+            let mut hub = Hub::new(Store::open_in_memory().unwrap(), None, None, cx);
+            hub.now = || date(2026, 12, 5).and_hms_opt(10, 0, 0).unwrap();
+            hub
+        });
+        TodoApp::new(hub, window, cx)
     });
     (app, cx)
+}
+
+fn hub(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> Entity<Hub> {
+    app.read_with(cx, |app, _| app.hub.clone())
 }
 
 fn date(y: i32, m: u32, d: u32) -> NaiveDate {
@@ -505,15 +511,18 @@ fn due_notices_name_the_list_and_fire_once_per_due_date(cx: &mut TestAppContext)
     cx.simulate_keystrokes("j d");
     cx.simulate_input("today");
     cx.simulate_keystrokes("enter");
-    let notices = app.read_with(cx, |app, _| app.due_notices());
+    let notices = hub(&app, cx).read_with(cx, |hub, _| hub.due_notices());
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].title, "milk");
     assert_eq!(notices[0].body, "Home · due today");
-    assert_eq!(app.read_with(cx, |app, _| app.due_notices()), Vec::new());
+    assert_eq!(
+        hub(&app, cx).read_with(cx, |hub, _| hub.due_notices()),
+        Vec::new()
+    );
 
     cx.simulate_keystrokes("d secondary-a");
     cx.simulate_input("2026-12-04");
     cx.simulate_keystrokes("enter");
-    let notices = app.read_with(cx, |app, _| app.due_notices());
+    let notices = hub(&app, cx).read_with(cx, |hub, _| hub.due_notices());
     assert_eq!(notices[0].body, "Home · overdue");
 }
