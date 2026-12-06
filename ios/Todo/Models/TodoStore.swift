@@ -66,6 +66,13 @@ final class TodoStore {
         if changed { didChange() }
     }
 
+    /// Drops the context's cached objects so the next fetch reads the file again. The widget's
+    /// intent writes the store from another process, and this context never hears about that.
+    func reloadFromDisk() {
+        context.rollback()
+        didChange()
+    }
+
     // MARK: Edits
 
     private var stamp: Timestamp { Timestamp(now()) }

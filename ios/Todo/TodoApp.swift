@@ -38,6 +38,7 @@ struct TodoApp: App {
 }
 
 struct RootView: View {
+    @Environment(TodoStore.self) private var store
     @Environment(SyncService.self) private var sync
     @Environment(\.scenePhase) private var scenePhase
 
@@ -51,6 +52,7 @@ struct RootView: View {
         // foreground, then every 30s while active. Leaving the foreground cancels the loop.
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
+            store.reloadFromDisk()
             while !Task.isCancelled {
                 await sync.sync()
                 try? await Task.sleep(for: .seconds(30))
