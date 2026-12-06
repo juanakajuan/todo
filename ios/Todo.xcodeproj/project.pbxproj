@@ -15,8 +15,10 @@
 		4023D799C9FEB99243D23097 /* server_snapshot.json in Resources */ = {isa = PBXBuildFile; fileRef = 43AE3C396BFB5453DD1ED4AC /* server_snapshot.json */; };
 		61BEC91CFD9AC726A186FE58 /* Presentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDE152765371D366CABBA82C /* Presentation.swift */; };
 		B4F54CF75CB08E341D28C20E /* Merge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5A09BD105F6716623301C3D /* Merge.swift */; };
+		C1FEAB8A6A8E94751F5773F0 /* SyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CA1F70D1D83520C886B9791 /* SyncTests.swift */; };
 		C74704951BC66EDE4E5FA089 /* WireTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DADFC59A0B60D898D671B087 /* WireTests.swift */; };
 		C9CCCC2E04639D423E5C70C0 /* Timestamp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0F22AA821584A96FA96E3E /* Timestamp.swift */; };
+		D8AE9DA476F1B8A077E43C0A /* SyncService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79B8194C5ADF78A7101C63E6 /* SyncService.swift */; };
 		E7289058088AA7BA3C9413FB /* TodoStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F751EAB1E71E910FD601BB42 /* TodoStore.swift */; };
 		FEFF295463D9615E3024E6E2 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F324FEDD2B4A6EEA63D8775B /* Assets.xcassets */; };
 /* End PBXBuildFile section */
@@ -40,12 +42,14 @@
 
 /* Begin PBXFileReference section */
 		0671F6087A320B73F067F123 /* Todo.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Todo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		0CA1F70D1D83520C886B9791 /* SyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncTests.swift; sourceTree = "<group>"; };
 		33FC77F945FDB2F0F91959A0 /* StoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreTests.swift; sourceTree = "<group>"; };
 		36ECAC97398C487273EDD927 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		3B4D303E60158BC7AC04FCB8 /* TodoTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = TodoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		43AE3C396BFB5453DD1ED4AC /* server_snapshot.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = server_snapshot.json; sourceTree = "<group>"; };
 		44CF1A1EF5EDEC980B640334 /* TodoUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = TodoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4C98E81288479D476416744C /* MergeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MergeTests.swift; sourceTree = "<group>"; };
+		79B8194C5ADF78A7101C63E6 /* SyncService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncService.swift; sourceTree = "<group>"; };
 		886A11B07805FD00A9E995F7 /* TodoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoApp.swift; sourceTree = "<group>"; };
 		B5A09BD105F6716623301C3D /* Merge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Merge.swift; sourceTree = "<group>"; };
 		B968F2698AFDECFAFF5060E3 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -111,6 +115,7 @@
 			children = (
 				4C98E81288479D476416744C /* MergeTests.swift */,
 				33FC77F945FDB2F0F91959A0 /* StoreTests.swift */,
+				0CA1F70D1D83520C886B9791 /* SyncTests.swift */,
 				DADFC59A0B60D898D671B087 /* WireTests.swift */,
 				3BD3C64BAC980CB3AF77DD88 /* Fixtures */,
 			);
@@ -131,9 +136,18 @@
 				B968F2698AFDECFAFF5060E3 /* Info.plist */,
 				886A11B07805FD00A9E995F7 /* TodoApp.swift */,
 				3F271CF7B3370677354F3790 /* Models */,
+				E56720C08544B20159C7941D /* Sync */,
 				76157F99F35CAC55CB05312E /* Wire */,
 			);
 			path = Todo;
+			sourceTree = "<group>";
+		};
+		E56720C08544B20159C7941D /* Sync */ = {
+			isa = PBXGroup;
+			children = (
+				79B8194C5ADF78A7101C63E6 /* SyncService.swift */,
+			);
+			path = Sync;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -255,6 +269,7 @@
 			files = (
 				0DC9B245C4B01C67154C9A7F /* MergeTests.swift in Sources */,
 				0E462A9AC52B9E20725B051D /* StoreTests.swift in Sources */,
+				C1FEAB8A6A8E94751F5773F0 /* SyncTests.swift in Sources */,
 				C74704951BC66EDE4E5FA089 /* WireTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -273,6 +288,7 @@
 				B4F54CF75CB08E341D28C20E /* Merge.swift in Sources */,
 				35E4A211D695E53A8DDE817D /* Models.swift in Sources */,
 				61BEC91CFD9AC726A186FE58 /* Presentation.swift in Sources */,
+				D8AE9DA476F1B8A077E43C0A /* SyncService.swift in Sources */,
 				C9CCCC2E04639D423E5C70C0 /* Timestamp.swift in Sources */,
 				3C3C7B0C8B0F285C226886E9 /* TodoApp.swift in Sources */,
 				E7289058088AA7BA3C9413FB /* TodoStore.swift in Sources */,
