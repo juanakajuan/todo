@@ -11,8 +11,8 @@ use chrono::{NaiveDate, NaiveDateTime};
 use due::{DueError, Urgency, label, parse_due};
 use gpui::{
     Action, App, Application, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable, Global,
-    KeyBinding, Subscription, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px,
-    size,
+    KeyBinding, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div,
+    prelude::*, px, size,
 };
 use hub::{Hub, HubEvent, load};
 use input::{InputEvent, TextInput};
@@ -818,6 +818,10 @@ fn open_window(hub: Entity<Hub>, cx: &mut App) {
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             app_id: Some("todo".into()),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Todo".into()),
+                ..Default::default()
+            }),
             ..Default::default()
         },
         |window, cx| cx.new(|cx| TodoApp::new(hub, window, cx)),
