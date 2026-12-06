@@ -121,6 +121,8 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 **Widget** (`TodoWidget/`)
 - Small and medium sizes. It shows tasks due today and overdue, in display order.
 - It has a timeline entry for each midnight.
+- Each row is a `Button(intent: CompleteTaskIntent)`. The intent runs in the widget extension, writes the shared store through `Storage.widgetContainer`, and marks the task done with `TaskItem.complete`. That uses `TaskItem.setDone(_:at:)`, the same as `TodoStore.setDone`, so `updated_at` is stamped the same way. It also removes the task's pending reminders by `ReminderID.taskPrefix`.
+- The app's `ModelContext` doesn't see writes from another process. So `RootView` calls `TodoStore.reloadFromDisk()`, a context rollback, each time the scene becomes active, before it syncs. Without that, the next sync pushes stale state.
 
 **Reminders** (`Notifications/`)
 - `ReminderPlanner.plan` is a pure function of tasks, now and a ledger of (task id, due date) pairs. It mirrors the desktop `notify.rs` rules.
