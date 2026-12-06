@@ -917,7 +917,11 @@ fn show_window(cx: &mut App) {
                 .update(cx, |_, window, _| window.activate_window())
                 .ok();
         }
-        None => open_window(cx.global::<AppHub>().0.clone(), cx),
+        None => {
+            if let Some(hub) = cx.try_global::<AppHub>().map(|hub| hub.0.clone()) {
+                open_window(hub, cx);
+            }
+        }
     }
     cx.activate(true);
 }
@@ -925,7 +929,11 @@ fn show_window(cx: &mut App) {
 fn main() {
     let store = Store::open(local_db_path()).expect("open local database");
     let server = server_url();
-    Application::new().run(|cx: &mut App| {
+    let application = Application::new();
+    // Clicking the Dock icon, or opening the app again from Spotlight, only sends a reopen
+    // event once the window is closed and the app lives on in the tray.
+    application.on_reopen(show_window);
+    application.run(|cx: &mut App| {
         cx.set_global(Theme::dark());
         bind_keys(cx);
         let tray = Tray::new();
