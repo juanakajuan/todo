@@ -1,0 +1,28 @@
+# Builds the todo desktop app from this checkout: `makepkg -si` in packaging/arch.
+pkgname=todo-desktop
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Personal todo app (GPUI desktop client)'
+arch=('x86_64')
+url='https://github.com/juanakajuan/todo'
+license=('custom')
+depends=('fontconfig' 'freetype2' 'libxkbcommon' 'libxkbcommon-x11' 'libxcb' 'wayland' 'vulkan-icd-loader' 'dbus' 'gcc-libs' 'glibc')
+makedepends=('cargo' 'clang' 'cmake')
+options=('!lto' '!debug')
+
+_root() { realpath "$startdir/../.."; }
+
+pkgver() {
+  printf '0.1.0.r%s.%s' "$(git -C "$(_root)" rev-list --count HEAD)" "$(git -C "$(_root)" rev-parse --short HEAD)"
+}
+
+build() {
+  cd "$(_root)"
+  CARGO_TARGET_DIR="$srcdir/target" cargo build --release --locked -p desktop
+}
+
+package() {
+  install -Dm755 "$srcdir/target/release/desktop" "$pkgdir/usr/bin/todo"
+  install -Dm644 "$startdir/todo.desktop" "$pkgdir/usr/share/applications/todo.desktop"
+  install -Dm644 "$startdir/todo.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/todo.svg"
+}

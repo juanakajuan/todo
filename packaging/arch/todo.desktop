@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Todo
+Comment=Tasks, lists and due dates
+Exec=todo
+Icon=todo
+Terminal=false
+Categories=Office;ProjectManagement;
+StartupWMClass=todo
