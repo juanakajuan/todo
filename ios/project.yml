@@ -1,0 +1,57 @@
+name: Todo
+options:
+  bundleIdPrefix: com.juanakajuan
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Todo:
+    type: application
+    platform: iOS
+    sources: [Todo]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.juanakajuan.todo
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Todo/Info.plist
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+  TodoTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [TodoTests]
+    dependencies:
+      - target: Todo
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.juanakajuan.todo.tests
+        GENERATE_INFOPLIST_FILE: YES
+  TodoUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [TodoUITests]
+    dependencies:
+      - target: Todo
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.juanakajuan.todo.uitests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Todo:
+    build:
+      targets:
+        Todo: all
+    test:
+      targets: [TodoTests]
+  TodoUITests:
+    build:
+      targets:
+        Todo: all
+    test:
+      targets: [TodoUITests]
