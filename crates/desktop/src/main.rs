@@ -11,8 +11,8 @@ use chrono::{NaiveDate, NaiveDateTime};
 use due::{DueError, Urgency, label, parse_due};
 use gpui::{
     Action, App, Application, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable, Global,
-    KeyBinding, ScrollHandle, Subscription, Window, WindowBounds, WindowOptions, actions, div,
-    prelude::*, px, size,
+    KeyBinding, Pixels, ScrollHandle, Subscription, Window, WindowBounds, WindowOptions, actions,
+    div, prelude::*, px, size,
 };
 use hub::{Hub, HubEvent, load};
 use input::{InputEvent, TextInput};
@@ -625,48 +625,51 @@ impl TodoApp {
             .border_color(theme.border)
             .child(
                 div()
-                    .id("sidebar-lists")
                     .flex_1()
                     .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.sidebar_scroll)
-                    .children(
-                        self.sidebar()
-                            .into_iter()
-                            .enumerate()
-                            .map(|(ix, (id, name))| {
-                                let current = id == self.current;
-                                div()
-                                    .id(("list", ix))
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_md()
-                                    .when(current, |d| {
-                                        d.bg(theme.surface_hover).text_color(theme.accent)
-                                    })
-                                    .hover(|s| s.bg(theme.surface_hover))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(
-                                        move |this, event: &ClickEvent, window, cx| {
-                                            this.switch_to(id, cx);
-                                            if event.click_count() >= 2 {
-                                                this.start_rename(id, window, cx);
-                                            }
-                                        },
-                                    ))
-                                    .child(match &self.mode {
-                                        Mode::RenamingList {
-                                            id: renaming,
-                                            input,
-                                            ..
-                                        } if *renaming == id => div().child(input.clone()),
-                                        _ => div().child(name),
-                                    })
-                            }),
-                    ),
+                    .relative()
+                    .child(
+                        div()
+                            .id("sidebar-lists")
+                            .size_full()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.sidebar_scroll)
+                            .children(self.sidebar().into_iter().enumerate().map(
+                                |(ix, (id, name))| {
+                                    let current = id == self.current;
+                                    div()
+                                        .id(("list", ix))
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_md()
+                                        .when(current, |d| {
+                                            d.bg(theme.surface_hover).text_color(theme.accent)
+                                        })
+                                        .hover(|s| s.bg(theme.surface_hover))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(
+                                            move |this, event: &ClickEvent, window, cx| {
+                                                this.switch_to(id, cx);
+                                                if event.click_count() >= 2 {
+                                                    this.start_rename(id, window, cx);
+                                                }
+                                            },
+                                        ))
+                                        .child(match &self.mode {
+                                            Mode::RenamingList {
+                                                id: renaming,
+                                                input,
+                                                ..
+                                            } if *renaming == id => div().child(input.clone()),
+                                            _ => div().child(name),
+                                        })
+                                },
+                            )),
+                    )
+                    .children(scrollbar(&self.sidebar_scroll, theme)),
             )
             .child(
                 div()
@@ -686,6 +689,7 @@ impl TodoApp {
 
     fn render_tasks(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let task_bar = scrollbar(&self.task_scroll, theme);
         let today = self.today();
         div()
             .flex_1()
@@ -719,20 +723,26 @@ impl TodoApp {
             })
             .child(
                 div()
-                    .id("tasks")
                     .flex_1()
                     .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.task_scroll)
-                    .children(
-                        self.tasks
-                            .iter()
-                            .enumerate()
-                            .map(|(ix, task)| self.render_task(ix, task, today, cx)),
-                    ),
+                    .relative()
+                    .child(
+                        div()
+                            .id("tasks")
+                            .size_full()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.task_scroll)
+                            .children(
+                                self.tasks
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(ix, task)| self.render_task(ix, task, today, cx)),
+                            ),
+                    )
+                    .children(task_bar),
             )
     }
 
@@ -846,6 +856,39 @@ fn local_db_path() -> std::path::PathBuf {
 struct AppHub(Entity<Hub>);
 
 impl Global for AppHub {}
+
+/// A thin scrollbar thumb over the right edge of a container tracked by `handle`. GPUI's
+/// `div` draws none. It reads the handle's last layout; GPUI re-renders the view on each
+/// scroll, so the thumb follows. `None` when the content fits.
+fn scrollbar(handle: &ScrollHandle, theme: &Theme) -> Option<gpui::Div> {
+    let (top, height) = thumb(
+        handle.bounds().size.height,
+        handle.max_offset().height,
+        handle.offset().y,
+    )?;
+    Some(
+        div()
+            .absolute()
+            .top(top)
+            .right(px(2.))
+            .w(px(6.))
+            .h(height)
+            .rounded_full()
+            .bg(theme.text_muted.opacity(0.5)),
+    )
+}
+
+/// The thumb's (top, height) for a viewport of height `view` that can scroll `max` further,
+/// at scroll offset `offset_y` (0 at the top, negative below it).
+fn thumb(view: Pixels, max: Pixels, offset_y: Pixels) -> Option<(Pixels, Pixels)> {
+    const MIN_THUMB: f32 = 24.;
+    if max <= px(0.) || view <= px(0.) {
+        return None;
+    }
+    let height = (view * (view / (view + max))).max(px(MIN_THUMB)).min(view);
+    let progress = (-offset_y / max).clamp(0., 1.);
+    Some(((view - height) * progress, height))
+}
 
 fn open_window(hub: Entity<Hub>, cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(680.), px(560.)), cx);

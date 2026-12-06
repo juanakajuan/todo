@@ -597,3 +597,24 @@ fn completing_the_selected_task_follows_it_to_the_bottom(cx: &mut TestAppContext
     assert_eq!(ix, Some(39), "a done task sorts last and stays selected");
     assert_in_view(&app, cx, 39);
 }
+
+#[test]
+fn scrollbar_thumb_tracks_the_scroll_position() {
+    use crate::thumb;
+    assert_eq!(
+        thumb(px(400.), px(0.), px(0.)),
+        None,
+        "no thumb when it fits"
+    );
+    assert_eq!(thumb(px(400.), px(400.), px(0.)), Some((px(0.), px(200.))));
+    assert_eq!(
+        thumb(px(400.), px(400.), px(-200.)),
+        Some((px(100.), px(200.)))
+    );
+    assert_eq!(
+        thumb(px(400.), px(400.), px(-400.)),
+        Some((px(200.), px(200.)))
+    );
+    let (_, tiny) = thumb(px(100.), px(100_000.), px(0.)).unwrap();
+    assert_eq!(tiny, px(24.), "a long list keeps a grabbable thumb");
+}
