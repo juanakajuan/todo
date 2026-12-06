@@ -4,7 +4,7 @@ A user gives a task a due date (date only) with a short typed phrase. Each row s
 
 ## Sub-features
 
-- `due-set` sets a due date from `today`, `tmr`, a weekday (`fri`), `+3`, `2w`, `12/24`, or `2026-12-24`.
+- `due-set` sets a due date from `today` (`tod`), `tomorrow` (`tmr`, `tom`), a weekday (`fri` or `friday`, always the next one after today), `+3` or `3d`, `2w`, `12/24` (the next such date, today included), or `2026-12-24`.
 - `due-error` keeps the input open with a red hint when the phrase does not parse.
 - `due-clear` clears the date when the input is submitted empty.
 - `due-label` shows the label with its urgency color.
@@ -12,7 +12,7 @@ A user gives a task a due date (date only) with a short typed phrase. Each row s
 
 ## How to get to it (user POV)
 
-- Select a task in browsing mode and press `d`. An inline input opens at the right of the row, filled with the current date. `enter` saves, `esc` cancels.
+- Select a task in browsing mode and press `d`. An inline input opens at the right of the row. It holds the task's due date in ISO form, or nothing if the task has none. `enter` saves. `esc` or clicking away cancels.
 
 ## Driving it with verify.sh
 
@@ -28,6 +28,7 @@ Preconditions:
 
 ## Gotchas
 
-- The input opens with the current date in it. Typing adds to that text, so send `ctrl+a` first to replace it.
+- The input opens with the task's current due date in it (empty for an undated task). Typing adds to that text, so send `ctrl+a` first to replace it.
+- Losing focus cancels a due edit without saving. A title edit does the opposite: it saves on blur.
 - "Today" is the real local date of the machine. A test near midnight can see the label change.
 - A done task's label is always grey, whatever the date.

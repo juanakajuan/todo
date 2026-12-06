@@ -18,7 +18,7 @@ V=.claude/skills/verify/scripts/verify.sh
 - **Input:** real X11 key and button events through XTEST (`scripts/xinput.py`). The events go through GPUI's real key dispatch and keymap. KWin holds XTEST behind a "Remote Control" dialog. `up` gives the nested KWin a private `XDG_CONFIG_HOME` with `[Xwayland] XwaylandEisNoPrompt=true` to skip it.
 - **Screenshots:** `spectacle` against the nested KWin (900x700 screen, the 680x560 window is centered).
 - **Data:** a fresh local SQLite (`TODO_LOCAL_DB`) per launch.
-- **Sync:** `TODO_SERVER_URL` is **always unset**. The user's shell exports it and it points at the real sync server. `up --sync` starts a scratch `server` on a free loopback port with its own DB, and points the app there.
+- **Sync:** the app never sees the real sync server. The user's shell exports `TODO_SERVER_URL`, and `~/.config/todo/server-url` holds it for menu launches. `verify.sh` **always unsets** the variable and gives the app an empty `XDG_CONFIG_HOME`, so the file is never read. `up --sync` starts a scratch `server` on a free loopback port with its own DB, and points the app there.
 - **Notifications:** a `dbus-monitor` on the private bus records every `Notify` call to `notifications.log`.
 
 ## Launch
@@ -38,7 +38,7 @@ Side-by-side runs: set `TODO_VERIFY_RUN=<name>` on every command. Each run has i
 $V doctor
 ```
 
-Read-only. Run it first when anything looks wrong. It checks that the nested KWin and app processes are alive, that the app PID is this repo's `target/debug/desktop`, and that the app's `TODO_SERVER_URL` is empty or the scratch server. It also checks that no `.rs` file in `desktop`, `todo-core`, or `todo-store` is newer than the binary (a stale build), that the window is mapped, and that the scratch server answers `/health`. A `FAIL` line means: do not trust the drive. `down`, then `up`.
+Read-only. Run it first when anything looks wrong. It checks that the nested KWin and app processes are alive, that the app PID is this repo's `target/debug/desktop`, that the app's `TODO_SERVER_URL` is empty or the scratch server, and that no `todo/server-url` file exists in the app's config dir. It also checks that no `.rs` file in `desktop`, `todo-core`, or `todo-store` is newer than the binary (a stale build), that the window is mapped, and that the scratch server answers `/health`. A `FAIL` line means: do not trust the drive. `down`, then `up`.
 
 ## Drive
 
@@ -54,7 +54,7 @@ $V windows             # mapped X windows: "id WxH+X+Y"
 On Linux, `secondary` in a binding is `ctrl`. Two contexts matter:
 
 - **Typing mode** (an input has focus): `enter` submits, `esc` cancels or leaves the input.
-- **Browsing mode** (after `esc`): `j`/`k` or `down`/`up` select, `space` toggles done, `enter` edits the title, `d` edits the due date, `backspace`/`delete` delete the task, `ctrl+1`..`ctrl+9` select a sidebar entry, `ctrl+r` renames the current list, `ctrl+shift+backspace` deletes it. `ctrl+n` (add task) and `ctrl+shift+n` (new list) work in both modes.
+- **Browsing mode** (after `esc`): `j`/`k` or `down`/`up` select, `space` toggles done, `enter` edits the title, `d` edits the due date, `backspace`/`delete`/`ctrl+backspace` delete the task, `ctrl+1`..`ctrl+9` select a sidebar entry, `ctrl+r` renames the current list, `ctrl+shift+backspace` deletes it. `ctrl+n` (add task) and `ctrl+shift+n` (new list) work in both modes.
 
 Browsing keys do nothing while an input has focus. Send `esc` before them.
 
