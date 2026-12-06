@@ -1,0 +1,163 @@
+import Foundation
+import SwiftData
+import Testing
+
+@testable import Todo
+
+@MainActor
+func makeStore(now: @escaping () -> Date = Date.init) throws -> TodoStore {
+    let container = try ModelContainer(
+        for: TaskItem.self, TaskList.self,
+        configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+    return TodoStore(container: container, now: now)
+}
+
+@MainActor
+@Suite struct StoreTests {
+    @Test func editsStampUpdatedAtAndNotifyOnce() throws {
+        var clock = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = try makeStore(now: { clock })
+        var edits = 0
+        store.didEdit = { edits += 1 }
+
+        let task = try #require(store.addTask(title: "  milk ", in: TodoStore.inbox))
+        #expect(task.title == "milk")
+        let created = task.updatedAt
+        clock += 5
+        store.setDone(task, true)
+        #expect(task.done && task.updatedAt > created)
+        #expect(edits == 2)
+        #expect(store.addTask(title: "   ", in: TodoStore.inbox) == nil)
+        #expect(edits == 2)
+    }
+
+    @Test func deleteIsATombstoneThatStaysInTheSnapshot() throws {
+        let store = try makeStore()
+        let task = try #require(store.addTask(title: "x", in: TodoStore.inbox))
+        store.delete(task)
+        let snapshot = try store.snapshot()
+        #expect(snapshot.tasks.count == 1 && snapshot.tasks[0].deleted)
+    }
+
+    @Test func deletingAListTombstonesItsTasksOnly() throws {
+        let store = try makeStore()
+        let list = try #require(store.addList(name: "Home"))
+        let other = try #require(store.addList(name: "Work"))
+        let inList = try #require(store.addTask(title: "a", in: list.id))
+        let elsewhere = try #require(store.addTask(title: "b", in: other.id))
+        store.delete(list)
+        let snapshot = try store.snapshot()
+        func deleted(_ id: UUID) -> Bool? {
+            (snapshot.tasks.first { $0.id.uuid == id }?.deleted)
+                ?? (snapshot.lists.first { $0.id.uuid == id }?.deleted)
+        }
+        #expect(deleted(list.id) == true && deleted(inList.id) == true)
+        #expect(deleted(other.id) == false && deleted(elsewhere.id) == false)
+    }
+
+    @Test func mergeAppliesNewerRemoteKeepsNewerLocalAndInsertsNew() throws {
+        var clock = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = try makeStore(now: { clock })
+        let kept = try #require(store.addTask(title: "local newer", in: TodoStore.inbox))
+        let replaced = try #require(store.addTask(title: "old", in: TodoStore.inbox))
+
+        var newerRemote = replaced.wire
+        newerRemote.title = "from server"
+        newerRemote.updatedAt = Timestamp(nanosSinceEpoch: replaced.updatedAtNanos + 1_000)
+        var staleRemote = kept.wire
+        staleRemote.title = "stale"
+        staleRemote.updatedAt = Timestamp(nanosSinceEpoch: kept.updatedAtNanos - 1_000)
+        let fresh = WireTask(
+            id: WireID(), listID: .inbox, title: "new", notes: "", due: nil, priority: .none,
+            done: false, updatedAt: Timestamp(Date(timeIntervalSince1970: 1)), deleted: false)
+        let list = WireList(
+            id: WireID(), name: "Remote", updatedAt: Timestamp(nanosSinceEpoch: 5), deleted: false)
+
+        clock += 1
+        try store.merge(Snapshot(tasks: [newerRemote, staleRemote, fresh], lists: [list]))
+        #expect(replaced.title == "from server")
+        #expect(kept.title == "local newer")
+        let snapshot = try store.snapshot()
+        #expect(snapshot.tasks.count == 3 && snapshot.lists.map(\.name) == ["Remote"])
+
+        // Merging the same snapshot again changes nothing.
+        try store.merge(Snapshot(tasks: [newerRemote, staleRemote, fresh], lists: [list]))
+        #expect(try store.snapshot().tasks.count == 3)
+    }
+
+    @Test func mergeDoesNotNotifyAsAnEdit() throws {
+        let store = try makeStore()
+        var edits = 0
+        store.didEdit = { edits += 1 }
+        try store.merge(Snapshot(tasks: [], lists: [WireList(id: WireID(), name: "n", updatedAt: Timestamp(nanosSinceEpoch: 1), deleted: false)]))
+        #expect(edits == 0)
+    }
+
+    @Test func modelRoundTripsWireExactly() throws {
+        let store = try makeStore()
+        let snapshot = try JSONDecoder().decode(Snapshot.self, from: fixtureData("server_snapshot"))
+        try store.merge(snapshot)
+        let back = try store.snapshot()
+        #expect(Set(back.tasks.map(\.id)) == Set(snapshot.tasks.map(\.id)))
+        for task in snapshot.tasks {
+            #expect(back.tasks.first { $0.id == task.id } == task)
+        }
+        #expect(back.lists == snapshot.lists)
+    }
+}
+
+@MainActor
+@Suite struct PresentationTests {
+    private func day(_ y: Int, _ m: Int, _ d: Int) -> CalendarDay {
+        CalendarDay(year: y, month: m, day: d)
+    }
+
+    private func item(_ title: String, due: CalendarDay? = nil, done: Bool = false) -> TaskItem {
+        TaskItem(
+            wire: WireTask(
+                id: WireID(), listID: .inbox, title: title, notes: "", due: due, priority: .none,
+                done: done, updatedAt: Timestamp(nanosSinceEpoch: 0), deleted: false))
+    }
+
+    @Test func sortsLikeDesktop() {
+        let tasks = [
+            item("z undated"), item("b later", due: day(2026, 12, 20)),
+            item("a done", due: day(2026, 12, 1), done: true),
+            item("a undated"), item("c sooner", due: day(2026, 12, 3)),
+            item("a same day", due: day(2026, 12, 20)),
+        ]
+        #expect(
+            displayOrder(tasks).map(\.title)
+                == ["c sooner", "a same day", "b later", "a undated", "z undated", "a done"])
+    }
+
+    @Test func orphansLandInInbox() {
+        let live = UUID()
+        #expect(home(of: live, liveLists: [live]) == live)
+        #expect(home(of: UUID(), liveLists: [live]) == TodoStore.inbox)
+        #expect(home(of: TodoStore.inbox, liveLists: [live]) == TodoStore.inbox)
+    }
+
+    @Test func dueLabelsMatchDesktop() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let en = Locale(identifier: "en_US")
+        let today = day(2026, 12, 5)  // a Saturday
+        func label(_ due: CalendarDay) -> DueLabel {
+            dueLabel(for: due, today: today, calendar: calendar, locale: en)
+        }
+        #expect(label(day(2026, 12, 5)) == DueLabel(text: "Today", urgency: .today))
+        #expect(label(day(2026, 12, 6)) == DueLabel(text: "Tomorrow", urgency: .later))
+        #expect(label(day(2026, 12, 8)) == DueLabel(text: "Tue", urgency: .later))
+        #expect(label(day(2026, 12, 11)) == DueLabel(text: "Fri", urgency: .later))
+        #expect(label(day(2026, 12, 12)) == DueLabel(text: "Dec 12", urgency: .later))
+        #expect(label(day(2026, 12, 3)) == DueLabel(text: "Overdue · Dec 3", urgency: .overdue))
+        #expect(label(day(2027, 1, 9)) == DueLabel(text: "Jan 9, 2027", urgency: .later))
+    }
+
+    @Test func calendarDayArithmetic() {
+        let calendar = Calendar.gregorianUTC
+        #expect(day(2026, 12, 30).adding(days: 7, in: calendar) == day(2027, 1, 6))
+        #expect(day(2026, 12, 5).days(until: day(2027, 1, 1), in: calendar) == 27)
+    }
+}

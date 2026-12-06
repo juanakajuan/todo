@@ -8,12 +8,16 @@
 
 /* Begin PBXBuildFile section */
 		0DC9B245C4B01C67154C9A7F /* MergeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C98E81288479D476416744C /* MergeTests.swift */; };
+		0E462A9AC52B9E20725B051D /* StoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33FC77F945FDB2F0F91959A0 /* StoreTests.swift */; };
 		21CD22D789540AAF5A61E6CA /* Wire.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBF5A4C5A67BCEF672A791F1 /* Wire.swift */; };
+		35E4A211D695E53A8DDE817D /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36ECAC97398C487273EDD927 /* Models.swift */; };
 		3C3C7B0C8B0F285C226886E9 /* TodoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 886A11B07805FD00A9E995F7 /* TodoApp.swift */; };
 		4023D799C9FEB99243D23097 /* server_snapshot.json in Resources */ = {isa = PBXBuildFile; fileRef = 43AE3C396BFB5453DD1ED4AC /* server_snapshot.json */; };
+		61BEC91CFD9AC726A186FE58 /* Presentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDE152765371D366CABBA82C /* Presentation.swift */; };
 		B4F54CF75CB08E341D28C20E /* Merge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5A09BD105F6716623301C3D /* Merge.swift */; };
 		C74704951BC66EDE4E5FA089 /* WireTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DADFC59A0B60D898D671B087 /* WireTests.swift */; };
 		C9CCCC2E04639D423E5C70C0 /* Timestamp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0F22AA821584A96FA96E3E /* Timestamp.swift */; };
+		E7289058088AA7BA3C9413FB /* TodoStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F751EAB1E71E910FD601BB42 /* TodoStore.swift */; };
 		FEFF295463D9615E3024E6E2 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F324FEDD2B4A6EEA63D8775B /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
@@ -36,6 +40,8 @@
 
 /* Begin PBXFileReference section */
 		0671F6087A320B73F067F123 /* Todo.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Todo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		33FC77F945FDB2F0F91959A0 /* StoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreTests.swift; sourceTree = "<group>"; };
+		36ECAC97398C487273EDD927 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		3B4D303E60158BC7AC04FCB8 /* TodoTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = TodoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		43AE3C396BFB5453DD1ED4AC /* server_snapshot.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = server_snapshot.json; sourceTree = "<group>"; };
 		44CF1A1EF5EDEC980B640334 /* TodoUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = TodoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -44,9 +50,11 @@
 		B5A09BD105F6716623301C3D /* Merge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Merge.swift; sourceTree = "<group>"; };
 		B968F2698AFDECFAFF5060E3 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		BD0F22AA821584A96FA96E3E /* Timestamp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Timestamp.swift; sourceTree = "<group>"; };
+		CDE152765371D366CABBA82C /* Presentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Presentation.swift; sourceTree = "<group>"; };
 		DADFC59A0B60D898D671B087 /* WireTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WireTests.swift; sourceTree = "<group>"; };
 		EBF5A4C5A67BCEF672A791F1 /* Wire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Wire.swift; sourceTree = "<group>"; };
 		F324FEDD2B4A6EEA63D8775B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		F751EAB1E71E910FD601BB42 /* TodoStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoStore.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -66,6 +74,16 @@
 				43AE3C396BFB5453DD1ED4AC /* server_snapshot.json */,
 			);
 			path = Fixtures;
+			sourceTree = "<group>";
+		};
+		3F271CF7B3370677354F3790 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				36ECAC97398C487273EDD927 /* Models.swift */,
+				CDE152765371D366CABBA82C /* Presentation.swift */,
+				F751EAB1E71E910FD601BB42 /* TodoStore.swift */,
+			);
+			path = Models;
 			sourceTree = "<group>";
 		};
 		76157F99F35CAC55CB05312E /* Wire */ = {
@@ -92,6 +110,7 @@
 			isa = PBXGroup;
 			children = (
 				4C98E81288479D476416744C /* MergeTests.swift */,
+				33FC77F945FDB2F0F91959A0 /* StoreTests.swift */,
 				DADFC59A0B60D898D671B087 /* WireTests.swift */,
 				3BD3C64BAC980CB3AF77DD88 /* Fixtures */,
 			);
@@ -111,6 +130,7 @@
 				F324FEDD2B4A6EEA63D8775B /* Assets.xcassets */,
 				B968F2698AFDECFAFF5060E3 /* Info.plist */,
 				886A11B07805FD00A9E995F7 /* TodoApp.swift */,
+				3F271CF7B3370677354F3790 /* Models */,
 				76157F99F35CAC55CB05312E /* Wire */,
 			);
 			path = Todo;
@@ -234,6 +254,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				0DC9B245C4B01C67154C9A7F /* MergeTests.swift in Sources */,
+				0E462A9AC52B9E20725B051D /* StoreTests.swift in Sources */,
 				C74704951BC66EDE4E5FA089 /* WireTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -250,8 +271,11 @@
 			buildActionMask = 2147483647;
 			files = (
 				B4F54CF75CB08E341D28C20E /* Merge.swift in Sources */,
+				35E4A211D695E53A8DDE817D /* Models.swift in Sources */,
+				61BEC91CFD9AC726A186FE58 /* Presentation.swift in Sources */,
 				C9CCCC2E04639D423E5C70C0 /* Timestamp.swift in Sources */,
 				3C3C7B0C8B0F285C226886E9 /* TodoApp.swift in Sources */,
+				E7289058088AA7BA3C9413FB /* TodoStore.swift in Sources */,
 				21CD22D789540AAF5A61E6CA /* Wire.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

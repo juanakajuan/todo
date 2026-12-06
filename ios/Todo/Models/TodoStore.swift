@@ -1,0 +1,144 @@
+import Foundation
+import SwiftData
+
+/// Every local read and write of tasks and lists. Edits are saved immediately with a fresh
+/// `updated_at`; deletes are tombstones, so they sync.
+@MainActor
+final class TodoStore {
+    /// Held so the context never outlives its container.
+    private let container: ModelContainer
+    var context: ModelContext { container.mainContext }
+    /// Called after each local edit (not after a sync merge) so the sync service can schedule a push.
+    var didEdit: () -> Void = {}
+    private let now: () -> Date
+
+    init(container: ModelContainer, now: @escaping () -> Date = Date.init) {
+        self.container = container
+        self.now = now
+    }
+
+    static let inbox = WireID.inbox.uuid
+
+    // MARK: Sync
+
+    func snapshot() throws -> Snapshot {
+        Snapshot(
+            tasks: try context.fetch(FetchDescriptor<TaskItem>()).map(\.wire),
+            lists: try context.fetch(FetchDescriptor<TaskList>()).map(\.wire))
+    }
+
+    /// Keeps the winner of each pair under the shared merge order. Idempotent.
+    func merge(_ remote: Snapshot) throws {
+        let tasks = Dictionary(
+            uniqueKeysWithValues: try context.fetch(FetchDescriptor<TaskItem>()).map { ($0.id, $0) })
+        for incoming in remote.tasks {
+            if let local = tasks[incoming.id.uuid] {
+                let winner = local.wire.merged(with: incoming)
+                if winner != local.wire { local.apply(winner) }
+            } else {
+                context.insert(TaskItem(wire: incoming))
+            }
+        }
+        let lists = Dictionary(
+            uniqueKeysWithValues: try context.fetch(FetchDescriptor<TaskList>()).map { ($0.id, $0) })
+        for incoming in remote.lists {
+            if let local = lists[incoming.id.uuid] {
+                let winner = local.wire.merged(with: incoming)
+                if winner != local.wire { local.apply(winner) }
+            } else {
+                context.insert(TaskList(wire: incoming))
+            }
+        }
+        try context.save()
+    }
+
+    // MARK: Edits
+
+    private var stamp: Timestamp { Timestamp(now()) }
+
+    private func commit() {
+        do { try context.save() } catch { assertionFailure("save failed: \(error)") }
+        didEdit()
+    }
+
+    @discardableResult
+    func addTask(title: String, in listID: UUID) -> TaskItem? {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+        let task = TaskItem(
+            wire: WireTask(
+                id: WireID(), listID: WireID(listID), title: title, notes: "", due: nil,
+                priority: .none, done: false, updatedAt: stamp, deleted: false))
+        context.insert(task)
+        commit()
+        return task
+    }
+
+    func setDone(_ task: TaskItem, _ done: Bool) {
+        task.done = done
+        touch(task)
+    }
+
+    func setDue(_ task: TaskItem, _ due: CalendarDay?) {
+        task.due = due
+        touch(task)
+    }
+
+    func update(
+        _ task: TaskItem, title: String, notes: String, due: CalendarDay?, priority: Priority
+    ) {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        guard title != task.title || notes != task.notes || due != task.due
+            || priority != task.priority
+        else { return }
+        task.title = title
+        task.notes = notes
+        task.due = due
+        task.priority = priority
+        touch(task)
+    }
+
+    func delete(_ task: TaskItem) {
+        task.deleted = true
+        touch(task)
+    }
+
+    private func touch(_ task: TaskItem) {
+        task.updatedAt = stamp
+        commit()
+    }
+
+    @discardableResult
+    func addList(name: String) -> TaskList? {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        let list = TaskList(
+            wire: WireList(id: WireID(), name: name, updatedAt: stamp, deleted: false))
+        context.insert(list)
+        commit()
+        return list
+    }
+
+    func rename(_ list: TaskList, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != list.name else { return }
+        list.name = name
+        list.updatedAt = stamp
+        commit()
+    }
+
+    /// Deletes the list and, in the same save, every live task in it.
+    func delete(_ list: TaskList) {
+        let id = list.id
+        let tasks = ((try? context.fetch(FetchDescriptor<TaskItem>())) ?? []).filter { $0.listID == id }
+        let at = stamp
+        for task in tasks where !task.deleted {
+            task.deleted = true
+            task.updatedAt = at
+        }
+        list.deleted = true
+        list.updatedAt = at
+        commit()
+    }
+}
