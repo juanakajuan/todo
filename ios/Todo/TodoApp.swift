@@ -15,7 +15,12 @@ struct TodoApp: App {
         let container = try! Storage.appContainer(inMemory: inMemory)
         let store = TodoStore(container: container)
         if !inMemory {
-            store.didChange = { WidgetCenter.shared.reloadAllTimelines() }
+            let reminders = ReminderScheduler()
+            store.didChange = { [unowned store] in
+                WidgetCenter.shared.reloadAllTimelines()
+                reminders.refresh(from: store)
+            }
+            reminders.refresh(from: store)
         }
         self.container = container
         _store = State(initialValue: store)

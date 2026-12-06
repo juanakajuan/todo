@@ -33,14 +33,19 @@ final class TodoStore {
 
     /// Keeps the winner of each pair under the shared merge order. Idempotent.
     func merge(_ remote: Snapshot) throws {
+        var changed = false
         let tasks = Dictionary(
             uniqueKeysWithValues: try context.fetch(FetchDescriptor<TaskItem>()).map { ($0.id, $0) })
         for incoming in remote.tasks {
             if let local = tasks[incoming.id.uuid] {
                 let winner = local.wire.merged(with: incoming)
-                if winner != local.wire { local.apply(winner) }
+                if winner != local.wire {
+                    local.apply(winner)
+                    changed = true
+                }
             } else {
                 context.insert(TaskItem(wire: incoming))
+                changed = true
             }
         }
         let lists = Dictionary(
@@ -48,13 +53,17 @@ final class TodoStore {
         for incoming in remote.lists {
             if let local = lists[incoming.id.uuid] {
                 let winner = local.wire.merged(with: incoming)
-                if winner != local.wire { local.apply(winner) }
+                if winner != local.wire {
+                    local.apply(winner)
+                    changed = true
+                }
             } else {
                 context.insert(TaskList(wire: incoming))
+                changed = true
             }
         }
         try context.save()
-        didChange()
+        if changed { didChange() }
     }
 
     // MARK: Edits
