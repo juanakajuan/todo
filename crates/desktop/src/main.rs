@@ -438,6 +438,10 @@ impl TodoApp {
     fn toggle_selected(&mut self, _: &ToggleSelected, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.selected {
             self.toggle(id, cx);
+            // Done tasks sort last, so the selection can move out of view.
+            if let Some(ix) = self.selected_index() {
+                self.task_scroll.scroll_to_item(ix);
+            }
         }
     }
 

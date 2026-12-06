@@ -586,3 +586,14 @@ fn a_task_added_below_the_fold_is_scrolled_into_view(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_in_view(&app, cx, 40);
 }
+
+#[gpui::test]
+fn completing_the_selected_task_follows_it_to_the_bottom(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed_many(&app, cx, 40);
+    cx.simulate_keystrokes("j space");
+    cx.run_until_parked();
+    let ix = app.read_with(cx, |app, _| app.selected_index());
+    assert_eq!(ix, Some(39), "a done task sorts last and stays selected");
+    assert_in_view(&app, cx, 39);
+}
