@@ -564,7 +564,7 @@ impl TodoApp {
             InputEvent::Cancel => this.finish_edit(false, window, cx),
         });
         let blur = cx.on_focus_out(&input.focus_handle(cx), window, |this, _, window, cx| {
-            this.finish_edit(false, window, cx)
+            this.finish_edit(false, window, cx);
         });
         window.focus(&input.focus_handle(cx));
         self.mode = Mode::EditingDue {
@@ -793,84 +793,98 @@ impl TodoApp {
             .when(self.tasks.is_empty(), |d| {
                 d.child(div().text_color(theme.text_muted).child("No tasks"))
             })
-            .children(self.tasks.iter().enumerate().map(|(ix, task)| {
-                let id = task.id;
-                div()
-                    .id(ix)
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .bg(theme.surface)
-                    .border_1()
-                    .border_color(if self.selected == Some(id) {
-                        theme.accent
-                    } else {
-                        theme.border
-                    })
-                    .hover(|s| s.bg(theme.surface_hover))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                        this.selected = Some(id);
-                        if event.click_count() >= 2 {
-                            this.start_edit(id, window, cx);
-                        }
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .id("check")
-                            .size_4()
-                            .rounded_sm()
-                            .border_1()
-                            .border_color(theme.accent)
-                            .when(task.done, |d| d.bg(theme.accent))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.selected = Some(id);
-                                this.toggle(id, cx);
-                            })),
-                    )
-                    .child(match &self.mode {
-                        Mode::Editing {
-                            id: editing, input, ..
-                        } if *editing == id => div().flex_1().child(input.clone()),
-                        _ => div()
-                            .flex_1()
-                            .when(task.done, |d| d.line_through().text_color(theme.text_muted))
-                            .child(task.title.clone()),
-                    })
-                    .child(match &self.mode {
-                        Mode::EditingDue {
-                            id: editing,
-                            input,
-                            error,
-                            ..
-                        } if *editing == id => div()
-                            .w(px(240.))
-                            .flex()
-                            .flex_col()
-                            .child(input.clone())
-                            .children(error.as_ref().map(|e| {
-                                div()
-                                    .text_sm()
-                                    .text_color(theme.danger)
-                                    .child(e.to_string())
-                            })),
-                        _ => div().children(task.due.map(|due| {
-                            let (text, urgency) = label(due, today);
-                            let color = match urgency {
-                                _ if task.done => theme.text_muted,
-                                Urgency::Overdue => theme.danger,
-                                Urgency::Today => theme.accent,
-                                Urgency::Later => theme.text_muted,
-                            };
-                            div().text_sm().text_color(color).child(text)
-                        })),
-                    })
+            .children(
+                self.tasks
+                    .iter()
+                    .enumerate()
+                    .map(|(ix, task)| self.render_task(ix, task, today, cx)),
+            )
+    }
+
+    fn render_task(
+        &self,
+        ix: usize,
+        task: &Task,
+        today: chrono::NaiveDate,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let id = task.id;
+        div()
+            .id(ix)
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .bg(theme.surface)
+            .border_1()
+            .border_color(if self.selected == Some(id) {
+                theme.accent
+            } else {
+                theme.border
+            })
+            .hover(|s| s.bg(theme.surface_hover))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.selected = Some(id);
+                if event.click_count() >= 2 {
+                    this.start_edit(id, window, cx);
+                }
+                cx.notify();
             }))
+            .child(
+                div()
+                    .id("check")
+                    .size_4()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(theme.accent)
+                    .when(task.done, |d| d.bg(theme.accent))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.selected = Some(id);
+                        this.toggle(id, cx);
+                    })),
+            )
+            .child(match &self.mode {
+                Mode::Editing {
+                    id: editing, input, ..
+                } if *editing == id => div().flex_1().child(input.clone()),
+                _ => div()
+                    .flex_1()
+                    .when(task.done, |d| d.line_through().text_color(theme.text_muted))
+                    .child(task.title.clone()),
+            })
+            .child(match &self.mode {
+                Mode::EditingDue {
+                    id: editing,
+                    input,
+                    error,
+                    ..
+                } if *editing == id => div()
+                    .w(px(240.))
+                    .flex()
+                    .flex_col()
+                    .child(input.clone())
+                    .children(error.as_ref().map(|e| {
+                        div()
+                            .text_sm()
+                            .text_color(theme.danger)
+                            .child(e.to_string())
+                    })),
+                _ => div().children(task.due.map(|due| {
+                    let (text, urgency) = label(due, today);
+                    let color = match urgency {
+                        _ if task.done => theme.text_muted,
+                        Urgency::Overdue => theme.danger,
+                        Urgency::Today => theme.accent,
+                        Urgency::Later => theme.text_muted,
+                    };
+                    div().text_sm().text_color(color).child(text)
+                })),
+            })
     }
 }
 

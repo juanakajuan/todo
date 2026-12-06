@@ -15,7 +15,7 @@ fn launch(cx: &mut TestAppContext) -> (Entity<TodoApp>, &mut VisualTestContext) 
         TodoApp::new(Store::open_in_memory().unwrap(), None, window, cx)
     });
     app.update(cx, |app, _| {
-        app.now = || date(2026, 12, 5).and_hms_opt(10, 0, 0).unwrap()
+        app.now = || date(2026, 12, 5).and_hms_opt(10, 0, 0).unwrap();
     });
     (app, cx)
 }
@@ -65,7 +65,7 @@ fn blank_titles_are_ignored(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("secondary-n enter");
     cx.simulate_input("   ");
     cx.simulate_keystrokes("enter");
-    assert!(all(&app, cx).is_empty());
+    assert_eq!(all(&app, cx), Vec::<Task>::new());
 }
 
 fn seed(app: &Entity<TodoApp>, cx: &mut VisualTestContext, titles: &[&str]) {
@@ -167,7 +167,7 @@ fn delete_tombstones_the_task_and_selects_its_neighbour(cx: &mut TestAppContext)
     assert!(task(&app, cx, "c").deleted);
     assert_eq!(selected_title(&app, cx).as_deref(), Some("a"));
     cx.simulate_keystrokes("secondary-backspace");
-    assert!(titles(&app, cx).is_empty());
+    assert_eq!(titles(&app, cx), Vec::<String>::new());
     assert_eq!(all(&app, cx).len(), 3);
 }
 
@@ -248,7 +248,7 @@ fn blank_list_names_are_ignored_and_escape_leaves_the_input(cx: &mut TestAppCont
     cx.simulate_keystrokes("secondary-shift-n");
     cx.simulate_input("   ");
     cx.simulate_keystrokes("enter");
-    assert!(lists(&app, cx).is_empty());
+    assert_eq!(lists(&app, cx), Vec::<List>::new());
     cx.simulate_keystrokes("escape secondary-n");
     cx.simulate_input("a");
     cx.simulate_keystrokes("enter");
@@ -325,7 +325,7 @@ fn inbox_cannot_be_renamed_or_deleted(cx: &mut TestAppContext) {
     cx.simulate_input("x");
     cx.simulate_keystrokes("enter secondary-shift-backspace");
     assert_eq!(current(&app, cx), INBOX);
-    assert!(lists(&app, cx).is_empty());
+    assert_eq!(lists(&app, cx), Vec::<List>::new());
     assert_eq!(titles(&app, cx), ["a"]);
     assert!(!task(&app, cx, "a").deleted);
 }
@@ -509,7 +509,7 @@ fn due_notices_name_the_list_and_fire_once_per_due_date(cx: &mut TestAppContext)
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].title, "milk");
     assert_eq!(notices[0].body, "Home · due today");
-    assert!(app.read_with(cx, |app, _| app.due_notices()).is_empty());
+    assert_eq!(app.read_with(cx, |app, _| app.due_notices()), Vec::new());
 
     cx.simulate_keystrokes("d secondary-a");
     cx.simulate_input("2026-12-04");

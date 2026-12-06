@@ -107,7 +107,10 @@ mod tests {
     #[test]
     fn nothing_before_nine() {
         let tasks = [task("a", Some(d(5))), task("b", Some(d(1)))];
-        assert!(notifiable(&tasks, at(5, 8, 59), all_new).is_empty());
+        assert_eq!(
+            notifiable(&tasks, at(5, 8, 59), all_new),
+            Vec::<&Task>::new()
+        );
         assert_eq!(notifiable(&tasks, at(5, 9, 0), all_new).len(), 2);
         assert_eq!(notifiable(&tasks, at(5, 23, 30), all_new).len(), 2);
     }
@@ -209,6 +212,6 @@ mod tests {
         );
         let overdue_only: Vec<&Task> = tasks[1..2].iter().chain(&tasks[3..4]).collect();
         assert_eq!(notices(&overdue_only, d(5), |_| "x").len(), 2);
-        assert!(notices(&[], d(5), |_| "x").is_empty());
+        assert_eq!(notices(&[], d(5), |_| "x"), Vec::new());
     }
 }

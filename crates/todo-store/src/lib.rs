@@ -286,7 +286,7 @@ mod tests {
     fn tasks_and_lists_do_not_share_rows() {
         let mut store = Store::open_in_memory().unwrap();
         store.merge_in([List::new("a")]).unwrap();
-        assert!(store.all::<Task>().unwrap().is_empty());
+        assert_eq!(store.all::<Task>().unwrap(), Vec::<Task>::new());
     }
 
     #[test]
