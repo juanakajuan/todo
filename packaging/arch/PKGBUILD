@@ -1,5 +1,6 @@
 # Builds the desktop app and sync server from this checkout. `scripts/deploy linux` runs it.
 pkgname=todo-desktop
+# Fixed on purpose: a pkgver() function would rewrite this tracked file on every build.
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Personal todo app: GPUI desktop client and sync server'
@@ -11,10 +12,6 @@ makedepends=('cargo' 'clang' 'cmake')
 options=('!lto' '!debug')
 
 _root() { realpath "$startdir/../.."; }
-
-pkgver() {
-  printf '0.1.0.r%s.%s' "$(git -C "$(_root)" rev-list --count HEAD)" "$(git -C "$(_root)" rev-parse --short HEAD)"
-}
 
 build() {
   cd "$(_root)"
