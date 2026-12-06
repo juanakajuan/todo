@@ -1,35 +1,146 @@
 # todo
 
-A personal todo app: a Rust desktop app (GPUI), a native SwiftUI iOS app, and a small self-hosted sync server.
+A personal todo app with three parts: a Rust desktop app built on GPUI, a native SwiftUI iOS app, and a small sync server that we host ourselves.
+
+## Rules
+
+- **The repo is public.** Never commit a server address, Tailscale IP, hostname, Apple team ID or device ID. Each of these comes from an env var or a gitignored file. Scan the diff before you commit.
+- **There is no auth on sync.** Tailscale is the access control. Don't add tokens; the user rejected them.
+- **Track open work as GitHub issues.** Label each issue when you create it, with a label from `gh label list`.
 
 ## Decisions
 
-- **Desktop:** Rust + GPUI (gpui 0.2.2, pinned). Native look on Linux is not a goal. It is developed on macOS and run on CachyOS (KDE).
+- **Desktop:** Rust + GPUI, pinned at gpui 0.2.2. A native look on Linux is not a goal. The app is developed on macOS and runs on CachyOS (KDE, Wayland).
 - **iOS:** SwiftUI + SwiftData. It must feel fully native.
-- **Sync:** a server we host ourselves, in Rust (Axum + SQLite). It runs on the CachyOS PC as a systemd user service (`packaging/systemd/todo-server.service`, installed by the package to `/usr/lib/systemd/user`, lingering enabled so it starts at boot), listening on `127.0.0.1:8787`. `tailscale serve --bg --tcp 8787 tcp://127.0.0.1:8787` exposes it to the tailnet. The PC is off at night, so other devices sync when it's back; every client keeps a full local copy. Sync is last-write-wins on `updated_at`, and deletions are tombstones (`deleted: true`).
-- **Shared code:** `todo-core` is shared between the server and the desktop app. iOS writes its own models against the same JSON shape.
-- **Theme:** neutral dark. Semantic tokens live in `crates/desktop/src/theme.rs`. The accent is `#0A84FF`, which is iOS's own blue in dark mode. iOS mirrors the same token names.
+- **Sync:**
+  - The server is Rust (Axum + SQLite). It runs on the CachyOS PC as a systemd user service with lingering enabled, so it starts at boot, and listens on `127.0.0.1:8787`.
+  - `tailscale serve --bg --tcp 8787 tcp://127.0.0.1:8787` exposes it to the tailnet.
+  - The PC is off at night. Every client keeps a full local copy and syncs when the server is back.
+  - Conflicts resolve last-write-wins on `updated_at`. Deletions are tombstones (`deleted: true`).
+- **Shared code:** the server and the desktop app share `todo-core`. iOS has its own models, written against the same JSON shape.
+- **Theme:** neutral dark. The semantic tokens live in `crates/desktop/src/theme.rs`. The accent is `#0A84FF`, iOS's own blue in dark mode, and iOS mirrors the same token names.
 
 ## Layout
 
-- `crates/todo-core`: `Task`, `List`, `TaskId`, `ListId`, `Priority`, `Snapshot` (the sync payload: `{tasks, lists}`), and the `merge` of each. `INBOX` is a built-in virtual list: never stored as a `List`, never renamed or deleted.
-- `crates/todo-store`: `Store`, shared by the server and desktop. The `Record` trait (implemented by `Task` and `List`) names a table of `(id, updated_at, body)` rows, and `all::<T>()` and `merge_in::<T>()` are generic over it. `merge_in` applies the record's `merge` per row in one transaction and is idempotent. `snapshot()` and `merge_snapshot()` cover both tables in one transaction.
-- `crates/server`: Axum on `TODO_ADDR` (default `127.0.0.1:8787`; set it to the Tailscale IP to serve the phone), with SQLite at `TODO_DB`. There is no auth: Tailscale is the access control, so the server refuses any address that is not loopback or Tailscale. It has `GET /health`, `GET /sync` (the full `Snapshot`), and `PUT /sync`, which merges the posted `Snapshot` and returns the full merged one, tombstones included.
-- `crates/desktop`: the GPUI app. Tasks and lists live in local SQLite at `TODO_LOCAL_DB` (default `<data dir>/todo/todo.sqlite`). If a server URL is set, it syncs. The URL comes from `TODO_SERVER_URL`, or else the first line of `<config dir>/todo/server-url` (`~/.config/todo/server-url` on Linux), so the app also syncs when started from the menu. With a URL set, it syncs with `PUT /sync` every 30s and after each edit. With neither, it runs local-only. The window's app id is `todo`, which matches `packaging/arch/todo.desktop`. Never commit a server address. Every local edit goes through `TodoApp::save_all` (stamp `updated_at`, `merge_snapshot`, refresh, sync). A left sidebar lists Inbox, then live lists by name. The current list (`TodoApp::current`) decides where new tasks go. A live task whose list is missing shows in Inbox. `Mode` has `AddingList` and `RenamingList` for the sidebar inputs. List keys: `secondary-1`..`9` select the Nth sidebar entry, `secondary-shift-n` focuses the new-list input, `secondary-r` renames the current list (or double-click it), and `secondary-shift-backspace` deletes it with its tasks. Tasks have an optional due date (date only). `d` on the selected task opens an inline input (`due.rs` parses `today`, `tmr`, weekdays, `+3`, `2w`, `12/24`, `2026-12-24`; empty clears; an invalid entry stays open with the error in `danger`). Each row shows a label at the right: overdue in `danger`, today in the accent, later muted. Tasks sort by (done, undated last, due, title). `TodoApp::now` is the injectable clock. Notifications (`notify.rs`, `notify-rust`): a live, undone task due today or earlier is announced once local time reaches 09:00 (`NOTIFY_HOUR`), checked at startup and every 60s. One notification per task for 1 to 3 pending, else one summary. Each (task id, due date) pair notifies once per device, recorded in the local-only `notified` table (`Store::mark_notified`, not part of `Snapshot`), so changing the due date re-arms it. The sync loop, the notification loop and the store live in `hub.rs` (`Hub`, a GPUI entity), not in the window, so they keep running when the window is closed. `TodoApp` is only the view: it is built from the hub's `Arc<Mutex<Store>>`, reloads on `HubEvent::Synced`, and calls `Hub::edited` after each save. Tray (`tray.rs`): macOS uses `tray-icon` (template icon, due count as the status item title), Linux uses `ksni` (StatusNotifierItem on its own thread, count in the title and tooltip). Both are drawn in code, with the same menu (Show Todo, "N due today", Quit). The hub polls the tray every 150ms. Closing the window leaves the app running when a tray exists, and Show opens a new `TodoApp` on the same hub; with no tray (unsupported platform, or creation failed), closing the last window quits. The tray count is `notify::due_count`, refreshed after each save, sync and notification tick. `input.rs` is the text input, ported from GPUI's example. Keys are GPUI actions: `Browsing` bindings only fire in browsing mode, and `src/tests.rs` drives the real app with simulated keystrokes.
-- `ios`: the SwiftUI + SwiftData app (iOS 18, Swift 6, dark only). `ios/Signing.xcconfig` turns on automatic signing and includes the gitignored `ios/Local.xcconfig`, which holds `DEVELOPMENT_TEAM`. The team id stays out of the public repo. `ios/project.yml` is the source of truth; run `xcodegen` in `ios/` to regenerate `Todo.xcodeproj` (also committed, so Xcode opens it directly) after adding or moving files. Test: `xcodebuild test -project ios/Todo.xcodeproj -scheme Todo -destination 'platform=iOS Simulator,name=iPhone 18 Pro'` (Swift Testing, `TodoTests`). `Wire/` holds the Codable DTOs (`WireTask`, `WireList`, `Snapshot`), an exact-integer nanosecond `Timestamp` that parses any RFC 3339 fraction length, and `Merge.swift`, the same total order as `todo-core`'s `tiebreak_key` (UTF-8 byte string order, `nil < some`); `TodoTests/Fixtures/server_snapshot.json` is a real server response. `Models/` has the SwiftData `TaskItem`/`TaskList` (separate from the DTOs), `TodoStore` (every local edit stamps `updated_at` and saves, deletes are tombstones, `merge` applies a server snapshot) and the display rules (desktop sort, due labels, orphans shown in Inbox). `Sync/SyncService` PUTs the full snapshot to `{server}/sync` and merges the answer: on launch and foreground, every 30s while active, 1s after edits, and on pull-to-refresh. Failures only set a status ("Offline"). The server URL is typed in Settings (UserDefaults `serverURL`, empty = local-only); `TODO_SERVER_URL` (environment or `-TODO_SERVER_URL` launch argument) overrides it. `Info.plist` allows local networking over http, since the URL is an unqualified tailnet hostname. Never commit a server address. `TodoUITests` (scheme `TodoUITests`, run by hand) drives the app against a seeded local server: pass `TEST_RUNNER_TODO_SERVER_URL` and `TEST_RUNNER_SHOT_DIR`; `TODO_IN_MEMORY=1` starts the app on an empty database. `Shared/` (Wire, Models, Presentation, Theme, `Storage`) is compiled into both the app and the `TodoWidget` extension. The SwiftData store lives in the App Group `group.com.juanakajuan.todo` (`Storage.appContainer`; falls back to SwiftData's default location if the group is unavailable, and copies a 4a store into the group once on first launch). Simulator builds without a team drop entitlements, so `project.yml` sets `ENTITLEMENTS_ALLOWED[sdk=iphonesimulator*]: YES`. The widget (`TodoWidget/`, small and medium) opens the store read-only, shows tasks due today and overdue in display order, and has a timeline entry per midnight. `TodoStore.didChange` (a save that changed something: local edit or sync merge) reloads widget timelines and replans reminders. Reminders (`Notifications/`): `ReminderPlanner.plan` is a pure function of tasks, now and a ledger of (task id, due date) pairs, mirroring the desktop `notify.rs` rules (09:00 local, 1 to 3 individual else a "N tasks due" summary, once per pair per device). Future due dates become `UNCalendarNotificationTrigger`s at 09:00 with stable ids, so replanning is idempotent; already-due tasks after 09:00 fire at once. `ReminderScheduler` applies the plan and asks for permission the first time a due-dated task exists. For step 5, real signing needs the App Group enabled on both App IDs (app and `com.juanakajuan.todo.widget`) and a team set; the `ENTITLEMENTS_ALLOWED` override can then go. The widget has no interactive buttons (App Intents) yet.
+### `crates/todo-core`
 
-## Build
+- `Task`, `List`, `TaskId`, `ListId`, `Priority` and `Snapshot`, the sync payload `{tasks, lists}`.
+- Each type's `merge` is commutative: equal timestamps break ties on a total order (`tiebreak_key`).
+- `INBOX` is a built-in virtual list. It is never stored as a `List`, never renamed and never deleted.
 
-- Deploy: `scripts/deploy` builds and installs everything this machine can. `scripts/deploy ios` (macOS) builds Release and installs it on the paired iPhone, found with `devicectl`, so no device id is committed. `scripts/deploy linux` (CachyOS) runs `makepkg -sif` in `packaging/arch`, which installs `/usr/bin/todo`, `/usr/bin/todo-server`, the user unit, a menu entry and an icon, then restarts the server. `scripts/deploy remote` runs the Linux deploy over SSH on `$TODO_DEPLOY_HOST`; plain `scripts/deploy` on macOS also does this when that variable is set.
+### `crates/todo-store`
 
-- `cargo build`, `cargo test`, `cargo run -p desktop`, `cargo run -p server`
-- Before each commit: `cargo fmt --all` and `cargo lint` (an alias in `.cargo/config.toml` for clippy on all targets with warnings as errors). Lints are set once in the root `Cargo.toml` under `[workspace.lints]`: clippy pedantic, with a few allows that each have a reason, and `unsafe_code = "forbid"`.
+- `Store` is shared by the server and the desktop app.
+- The `Record` trait, implemented by `Task` and `List`, names a table of `(id, updated_at, body)` rows. `all::<T>()` and `merge_in::<T>()` are generic over it.
+- `merge_in` applies the record's `merge` per row, in one transaction, and is idempotent.
+- `snapshot()` and `merge_snapshot()` cover both tables in one transaction.
+- `mark_notified` records the local-only `notified` table, which is not part of `Snapshot`.
+
+### `crates/server`
+
+- Listens on `TODO_ADDR`, by default `127.0.0.1:8787`, and keeps SQLite at `TODO_DB`.
+- Refuses any address that isn't loopback or Tailscale.
+- Routes:
+  - `GET /health`
+  - `GET /sync` returns the full `Snapshot`.
+  - `PUT /sync` merges the posted `Snapshot` and returns the full merged one, tombstones included.
+
+### `crates/desktop`
+
+**Storage and sync**
+- Local SQLite lives at `TODO_LOCAL_DB`, by default `<data dir>/todo/todo.sqlite`.
+- The server URL comes from `TODO_SERVER_URL`, or else from the first line of `<config dir>/todo/server-url`. On Linux that file is `~/.config/todo/server-url`; on macOS it is `~/Library/Application Support/todo/server-url`. The fallback makes menu and Dock launches sync. With neither, the app runs local-only.
+- With a URL, the app syncs with `PUT /sync` every 30s and after each edit.
+- Every local edit goes through `TodoApp::save_all`: stamp `updated_at`, `merge_snapshot`, refresh, sync.
+
+**Structure**
+- `hub.rs` (`Hub`, a GPUI entity) owns the store, the sync loop, the notification loop and the tray, so all of them keep running after the window closes.
+- `TodoApp` is only the view. It is built from the hub's `Arc<Mutex<Store>>`, reloads on `HubEvent::Synced`, and calls `Hub::edited` after each save.
+- The window title is `Todo` and the app id is `todo`, which matches `packaging/arch/todo.desktop`. Both are set after the window is created, because GPUI's Wayland backend ignores them in `WindowOptions`.
+- `input.rs` is the text input, ported from GPUI's example.
+
+**Lists**
+- The sidebar shows Inbox, then the live lists by name. `TodoApp::current` decides where new tasks go.
+- A live task whose list is missing shows in Inbox.
+- `Mode::AddingList` and `Mode::RenamingList` drive the sidebar inputs.
+
+**Due dates**
+- A due date is a date only. `d` on the selected task opens an inline input.
+- `due.rs` parses `today`, `tmr`, weekdays, `+3`, `2w`, `12/24` and `2026-12-24`. An empty entry clears the date. An invalid entry stays open, with the error shown in `danger`.
+- Each row shows a label at the right: overdue in `danger`, today in the accent, later dates muted.
+- Tasks sort by (done, undated last, due, title). `TodoApp::now` is the injectable clock.
+
+**Notifications** (`notify.rs`, using `notify-rust`)
+- A live, undone task due today or earlier is announced once local time reaches 09:00 (`NOTIFY_HOUR`). The app checks at startup and every 60s.
+- With 1 to 3 pending there is one notification per task; with more, one summary.
+- Each (task id, due date) pair notifies once per device, so changing the due date re-arms it.
+
+**Tray** (`tray.rs`)
+- macOS uses `tray-icon`, with a template icon and the due count as the status item title.
+- Linux uses `ksni`, a StatusNotifierItem on its own thread, with the count in the title and tooltip.
+- Both icons are drawn in code and share one menu: Show Todo, "N due today", Quit. The hub polls the tray every 150ms.
+- The count is `notify::due_count`, refreshed after each save, sync and notification tick.
+- With a tray, closing the window leaves the app running, and Show opens a new `TodoApp` on the same hub. With no tray, closing the last window quits.
+
+**Keys**
+- Keys are GPUI actions. `Browsing` bindings fire only in browsing mode.
+- `secondary-1` to `9` select the Nth sidebar entry. `secondary-shift-n` focuses the new-list input. `secondary-r` (or a double-click) renames the current list. `secondary-shift-backspace` deletes the list and its tasks.
+
+**Tests**
+- `src/tests.rs` drives the real app with simulated keystrokes.
+- `.claude/skills/verify/` drives the real app in a headless KWin session.
+
+### `ios`
+
+**Project**
+- iOS 18, Swift 6, dark only.
+- `ios/project.yml` is the source of truth. After you add or move files, run `xcodegen` in `ios/` to regenerate `Todo.xcodeproj`. The project file is committed too, so Xcode opens it directly.
+- `ios/Signing.xcconfig` turns on automatic signing and includes the gitignored `ios/Local.xcconfig`, which holds `DEVELOPMENT_TEAM`.
+- The App Group `group.com.juanakajuan.todo` is enabled on the app and widget App IDs. `ENTITLEMENTS_ALLOWED[sdk=iphonesimulator*]` keeps the group in simulator builds that have no team.
+- Test with `xcodebuild test -project ios/Todo.xcodeproj -scheme Todo -destination 'platform=iOS Simulator,name=iPhone 18 Pro'`. The tests are Swift Testing, in `TodoTests`.
+
+**Code**
+- `Shared/` is compiled into both the app and the `TodoWidget` extension. It holds Wire, Models, Presentation, Theme and `Storage`.
+- `Wire/` has:
+  - the Codable DTOs `WireTask`, `WireList` and `Snapshot`;
+  - an exact-integer nanosecond `Timestamp`;
+  - `Merge.swift`, which uses the same total order as `todo-core` (UTF-8 byte order for strings, and `nil < some`).
+- `TodoTests/Fixtures/server_snapshot.json` is a real server response.
+- `Models/` has the SwiftData `TaskItem` and `TaskList`, the display rules, and `TodoStore`. In `TodoStore`, every local edit stamps `updated_at`, deletes are tombstones, and `merge` applies a server snapshot.
+- `TodoStore.didChange` runs after any save that changed something, whether a local edit or a sync merge. It reloads the widget timelines and replans reminders.
+- The SwiftData store lives in the App Group (`Storage.appContainer`). If the group is unavailable, it falls back to SwiftData's default location.
+
+**Sync** (`Sync/SyncService`)
+- Sends the full snapshot with `PUT {server}/sync` and merges the answer.
+- Runs on launch and on foreground, every 30s while active, 1s after edits, and on pull-to-refresh.
+- A failure only sets a status ("Offline").
+- The server URL is typed in Settings and stored in UserDefaults `serverURL`; empty means local-only. `TODO_SERVER_URL`, as an environment variable or a `-TODO_SERVER_URL` launch argument, overrides it.
+- `Info.plist` allows local networking over http, because the URL is an unqualified tailnet hostname.
+
+**Widget** (`TodoWidget/`)
+- Small and medium sizes. It shows tasks due today and overdue, in display order.
+- It has a timeline entry for each midnight.
+
+**Reminders** (`Notifications/`)
+- `ReminderPlanner.plan` is a pure function of tasks, now and a ledger of (task id, due date) pairs. It mirrors the desktop `notify.rs` rules.
+- Future due dates become `UNCalendarNotificationTrigger`s at 09:00 with stable ids, so replanning is idempotent. Tasks already due after 09:00 fire at once.
+- `ReminderScheduler` applies the plan. It asks for permission the first time a task has a due date.
+
+**UI tests**
+- `TodoUITests` (scheme `TodoUITests`, run by hand) drives the app against a seeded local server.
+- Pass `TEST_RUNNER_TODO_SERVER_URL` and `TEST_RUNNER_SHOT_DIR`.
+- `TODO_IN_MEMORY=1` starts the app on an empty database.
+
+## Build and deploy
+
+- Build and test: `cargo build`, `cargo test`, `cargo run -p desktop`, `cargo run -p server`.
+- Before each commit, run `cargo fmt --all` and `cargo lint`.
+  - `cargo lint` is an alias in `.cargo/config.toml`: clippy on all targets, with warnings as errors.
+  - The lints are set once in the root `Cargo.toml` under `[workspace.lints]`: clippy pedantic, a few allows that each give a reason, and `unsafe_code = "forbid"`.
+- `vendor/xattr` is patched in to fix a libc problem on Linux. Leave it alone.
 - On macOS, GPUI needs the Metal toolchain: `xcodebuild -downloadComponent MetalToolchain`.
-
-## Plan
-
-1. [x] Workspace scaffold and theme
-2. [x] Sync: `PUT /tasks` that merges changes, plus local SQLite and background sync in the desktop app
-3. [x] Desktop features: add, edit and delete tasks, lists, keyboard shortcuts, tray icon, notifications
-4. [x] iOS app (SwiftUI + SwiftData), widget, swipe actions
-5. [x] PKGBUILD for the CachyOS desktop app, and Xcode sideloading
+- `scripts/deploy` builds and installs everything this machine can deploy:
+  - `scripts/deploy ios` (macOS) builds Release and installs it on the paired iPhone, which it finds with `devicectl`.
+  - `scripts/deploy linux` (CachyOS) runs `makepkg -sif` in `packaging/arch`, then restarts the server. The package installs `/usr/bin/todo`, `/usr/bin/todo-server`, the user unit in `/usr/lib/systemd/user`, a menu entry and an icon.
+  - `scripts/deploy remote` runs the Linux deploy over SSH on `$TODO_DEPLOY_HOST`. Plain `scripts/deploy` on macOS also runs it when that variable is set.
+  - The PKGBUILD has a fixed `pkgver`, because a `pkgver()` function would rewrite the tracked file on every build.
