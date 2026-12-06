@@ -1,0 +1,36 @@
+# Tasks
+
+A user adds a task to the current list, selects it, marks it done, renames it, and deletes it, all from the keyboard or with the mouse.
+
+## Sub-features
+
+- `task-add` adds a task from the "Add a task" input. The input clears and keeps focus, so the user can add another one. Blank titles are ignored.
+- `task-select` moves the selection (accent border) with `j`/`k` or `down`/`up`, or with a click on a row.
+- `task-toggle` marks a task done or not done. A done task is struck through, muted, and sorts after the undone tasks.
+- `task-rename` edits a title in place. `enter` saves, `esc` or a blank title keeps the old title.
+- `task-delete` removes the task from the list (stored as a tombstone).
+
+## How to get to it (user POV)
+
+- Press `ctrl+n` from anywhere, or click the "Add a task" input.
+- In browsing mode: `j`/`k`/`down`/`up` select, `space` toggles, `enter` renames, `backspace`/`delete`/`ctrl+backspace` delete.
+- Click a row's checkbox to toggle. Double-click a row to rename.
+
+## Driving it with verify.sh
+
+Preconditions:
+
+- Baseline state (empty Inbox). `$V doctor` is all `ok`.
+
+- **Add with keys.** Run `$V key ctrl+n`, `$V type "Buy milk: 2L"`, `$V key enter`, `$V type "Call mom"`, `$V key enter`. `$V shot task-add-key` shows both rows. The add input still has a blue border and a caret. `$V tasks` lists both, with `done` = 0 and the Inbox list id `5f0c8a1e-2b7d-4c39-9e61-a3d417b0c5e2`.
+- **Blank is ignored.** Run `$V type "   "` and `$V key enter`. `$V tasks` still has 2 rows.
+- **Select and toggle.** Run `$V key esc`, `$V key j`, `$V key space`. `$V shot task-toggle` shows the selected row struck through and moved to the bottom. `$V tasks` shows `done` = 1 for it.
+- **Toggle with a click.** Click the checkbox of row 0: `$V click 326 221`. The row's `done` flips in `$V tasks`.
+- **Rename.** Select a row, then run `$V key enter`, `$V key ctrl+a`, `$V type "Buy oat milk"`, `$V key enter`. The row and `$V tasks` show the new title.
+- **Delete.** Select a row and run `$V key backspace`. The row leaves the screen. `$V tasks` keeps the row with `deleted` = 1.
+
+## Gotchas
+
+- After `enter` in the add input, focus stays in the input. Browsing keys like `j` and `space` type text there until you send `esc`.
+- Sort order is (done, undated last, due, title). The row you selected can move after a toggle. Find it again by title in the next `shot`, not by its position.
+- The selection is only visible as the accent border. Prove it with a `shot`.
