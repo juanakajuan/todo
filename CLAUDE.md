@@ -6,7 +6,7 @@ A personal todo app: a Rust desktop app (GPUI), a native SwiftUI iOS app, and a 
 
 - **Desktop:** Rust + GPUI (gpui 0.2.2, pinned). Native look on Linux is not a goal. It is developed on macOS and run on CachyOS (KDE).
 - **iOS:** SwiftUI + SwiftData. It must feel fully native.
-- **Sync:** a server we host ourselves, in Rust (Axum + SQLite). It runs on the CachyOS PC as a systemd user service (`packaging/systemd/todo-server.service`, lingering enabled so it starts at boot), listening on `127.0.0.1:8787`. `tailscale serve --bg --tcp 8787 tcp://127.0.0.1:8787` exposes it to the tailnet. The PC is off at night, so other devices sync when it's back; every client keeps a full local copy. Sync is last-write-wins on `updated_at`, and deletions are tombstones (`deleted: true`).
+- **Sync:** a server we host ourselves, in Rust (Axum + SQLite). It runs on the CachyOS PC as a systemd user service (`packaging/systemd/todo-server.service`, installed by the package to `/usr/lib/systemd/user`, lingering enabled so it starts at boot), listening on `127.0.0.1:8787`. `tailscale serve --bg --tcp 8787 tcp://127.0.0.1:8787` exposes it to the tailnet. The PC is off at night, so other devices sync when it's back; every client keeps a full local copy. Sync is last-write-wins on `updated_at`, and deletions are tombstones (`deleted: true`).
 - **Shared code:** `todo-core` is shared between the server and the desktop app. iOS writes its own models against the same JSON shape.
 - **Theme:** neutral dark. Semantic tokens live in `crates/desktop/src/theme.rs`. The accent is `#0A84FF`, which is iOS's own blue in dark mode. iOS mirrors the same token names.
 
@@ -20,7 +20,7 @@ A personal todo app: a Rust desktop app (GPUI), a native SwiftUI iOS app, and a 
 
 ## Build
 
-- CachyOS desktop package: `cd packaging/arch && makepkg -si`. It builds this checkout and installs `/usr/bin/todo`, a menu entry and an icon.
+- Deploy: `scripts/deploy` builds and installs everything this machine can. `scripts/deploy ios` (macOS) builds Release and installs it on the paired iPhone, found with `devicectl`, so no device id is committed. `scripts/deploy linux` (CachyOS) runs `makepkg -sif` in `packaging/arch`, which installs `/usr/bin/todo`, `/usr/bin/todo-server`, the user unit, a menu entry and an icon, then restarts the server. `scripts/deploy remote` runs the Linux deploy over SSH on `$TODO_DEPLOY_HOST`; plain `scripts/deploy` on macOS also does this when that variable is set.
 
 - `cargo build`, `cargo test`, `cargo run -p desktop`, `cargo run -p server`
 - Before each commit: `cargo fmt --all` and `cargo lint` (an alias in `.cargo/config.toml` for clippy on all targets with warnings as errors). Lints are set once in the root `Cargo.toml` under `[workspace.lints]`: clippy pedantic, with a few allows that each have a reason, and `unsafe_code = "forbid"`.

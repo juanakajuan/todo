@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Builds and installs the todo app on this machine's platforms.
+#   scripts/deploy          everything this machine can deploy
+#   scripts/deploy ios      macOS: build Release and install on the connected or paired iPhone
+#   scripts/deploy linux    Linux: build and install the package (desktop app + sync server),
+#                           then restart the server
+#   scripts/deploy remote   macOS: run `scripts/deploy linux` on $TODO_DEPLOY_HOST over SSH
+# Nothing machine-specific lives here: the iPhone is found with devicectl, and the Linux host
+# comes from TODO_DEPLOY_HOST.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+
+# Prints the UDID of a paired physical iPhone, preferring one that is connected now.
+find_iphone() {
+  python3 - "$1" <<'PY'
+import json, sys
+devices = json.load(open(sys.argv[1]))["result"]["devices"]
+phones = [d for d in devices
+          if d["hardwareProperties"].get("reality") == "physical"
+          and d["hardwareProperties"].get("deviceType") == "iPhone"
+          and d["connectionProperties"].get("pairingState") == "paired"]
+phones.sort(key=lambda d: d["connectionProperties"].get("tunnelState") != "connected")
+print(phones[0]["hardwareProperties"]["udid"] if phones else "")
+PY
+}
+
+ios() {
+  local json device app
+  json=$(mktemp)
+  xcrun devicectl list devices --json-output "$json" >/dev/null
+  device=$(find_iphone "$json")
+  rm -f "$json"
+  [[ -n $device ]] || { echo "deploy ios: no paired iPhone found (connect it by cable once)" >&2; return 1; }
+  [[ -f $root/ios/Local.xcconfig ]] || { echo "deploy ios: create ios/Local.xcconfig with DEVELOPMENT_TEAM = <team id>" >&2; return 1; }
+  echo "==> iOS: building Release"
+  xcodebuild -project "$root/ios/Todo.xcodeproj" -scheme Todo -configuration Release \
+    -destination "platform=iOS,id=$device" -derivedDataPath "$root/ios/build/device" \
+    -allowProvisioningUpdates -quiet build
+  app="$root/ios/build/device/Build/Products/Release-iphoneos/Todo.app"
+  echo "==> iOS: installing on the iPhone"
+  xcrun devicectl device install app --device "$device" "$app" >/dev/null
+  echo "iOS: installed. Open Todo on the phone."
+}
+
+linux() {
+  local old_unit="$HOME/.config/systemd/user/todo-server.service"
+  echo "==> Linux: building the package"
+  (cd "$root/packaging/arch" && makepkg -sif --noconfirm)
+  # The server used to run from ~/.local/bin with a unit in ~/.config, which would shadow
+  # the packaged unit. Remove both once; the database in ~/.local/share/todo stays.
+  if [[ -f $old_unit ]]; then
+    systemctl --user disable --now todo-server || true
+    rm -f "$old_unit" "$HOME/.local/bin/todo-server"
+  fi
+  systemctl --user daemon-reload
+  systemctl --user enable todo-server >/dev/null 2>&1
+  systemctl --user restart todo-server
+  echo "==> Linux: server $(systemctl --user is-active todo-server), health: $(curl -fsS -m 5 http://127.0.0.1:8787/health || echo unreachable)"
+  if pgrep -x todo >/dev/null; then
+    echo "Linux: the desktop app is still running the old build. Quit it from the tray and reopen it."
+  fi
+}
+
+remote() {
+  local host=${TODO_DEPLOY_HOST:?set TODO_DEPLOY_HOST to the SSH host of the Linux machine}
+  echo "==> $host: pulling and deploying"
+  ssh -t "$host" 'cd ~/Projects/todo && git pull --ff-only && scripts/deploy linux'
+}
+
+case "${1:-}" in
+  ios | linux | remote) "$1" ;;
+  "")
+    case "$(uname -s)" in
+      Darwin) ios; if [[ -n ${TODO_DEPLOY_HOST:-} ]]; then remote; fi ;;
+      Linux) linux ;;
+    esac
+    ;;
+  *) echo "usage: scripts/deploy [ios|linux|remote]" >&2; exit 2 ;;
+esac

@@ -1,8 +1,8 @@
-# Builds the todo desktop app from this checkout: `makepkg -si` in packaging/arch.
+# Builds the desktop app and sync server from this checkout. `scripts/deploy linux` runs it.
 pkgname=todo-desktop
 pkgver=0.1.0
 pkgrel=1
-pkgdesc='Personal todo app (GPUI desktop client)'
+pkgdesc='Personal todo app: GPUI desktop client and sync server'
 arch=('x86_64')
 url='https://github.com/juanakajuan/todo'
 license=('custom')
@@ -18,11 +18,13 @@ pkgver() {
 
 build() {
   cd "$(_root)"
-  CARGO_TARGET_DIR="$srcdir/target" cargo build --release --locked -p desktop
+  CARGO_TARGET_DIR="$srcdir/target" cargo build --release --locked -p desktop -p server
 }
 
 package() {
   install -Dm755 "$srcdir/target/release/desktop" "$pkgdir/usr/bin/todo"
+  install -Dm755 "$srcdir/target/release/server" "$pkgdir/usr/bin/todo-server"
+  install -Dm644 "$(_root)/packaging/systemd/todo-server.service" "$pkgdir/usr/lib/systemd/user/todo-server.service"
   install -Dm644 "$startdir/todo.desktop" "$pkgdir/usr/share/applications/todo.desktop"
   install -Dm644 "$startdir/todo.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/todo.svg"
 }
