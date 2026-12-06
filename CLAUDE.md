@@ -82,6 +82,8 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - Both icons are drawn in code and share one menu: Show Todo, "N due today", Quit. The hub polls the tray every 150ms.
 - The count is `notify::due_count`, refreshed after each save, sync and notification tick.
 - With a tray, closing the window leaves the app running, and Show opens a new `TodoApp` on the same hub. With no tray, closing the last window quits.
+- On macOS the Dock icon stays, because GPUI forces the regular activation policy and `LSUIElement` would be overridden. Clicking the Dock icon, or opening the app again from Spotlight, raises the window or opens a new one (`on_reopen`).
+- On macOS, `notify-rust` sends as Finder unless `notify::use_bundle_identity` calls `set_application("com.juanakajuan.todo")`. It does so only when the executable is inside a `.app` bundle, because the call works once and fails for an id LaunchServices does not know. So notifications carry the app's name only when you run `Todo.app`, not `cargo run`.
 
 **Keys**
 - Keys are GPUI actions. `Browsing` bindings fire only in browsing mode.
@@ -144,6 +146,8 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - On macOS, GPUI needs the Metal toolchain: `xcodebuild -downloadComponent MetalToolchain`.
 - `scripts/deploy` builds and installs everything this machine can deploy:
   - `scripts/deploy ios` (macOS) builds Release and installs it on the paired iPhone, which it finds with `devicectl`.
+  - `scripts/deploy mac` (macOS) builds the release desktop app, wraps it as `Todo.app` with `packaging/macos/bundle` (Info.plist, an icns drawn from `packaging/arch/todo.svg`, a codesign) and installs it with `ditto` into `$TODO_APP_DIR`, by default `~/Applications`. It signs ad hoc. For a real identity, set `TODO_CODESIGN_IDENTITY` in the gitignored `packaging/macos/Local.env`, as `ios/Local.xcconfig` holds the team id. The server URL fallback file works as before.
+  - `scripts/deploy login on|off` (macOS) writes or removes `~/Library/LaunchAgents/com.juanakajuan.todo.plist`, which opens the installed app at login. It is opt-in, and `scripts/deploy mac` repoints it if it is on. `packaging/macos/test` checks the bundler and the login item against a stub binary and a temporary `HOME`.
   - `scripts/deploy linux` (CachyOS) runs `makepkg -sif` in `packaging/arch`, then restarts the server. The package installs `/usr/bin/todo`, `/usr/bin/todo-server`, the user unit in `/usr/lib/systemd/user`, a menu entry and an icon.
-  - `scripts/deploy remote` runs the Linux deploy over SSH on `$TODO_DEPLOY_HOST`. Plain `scripts/deploy` on macOS also runs it when that variable is set.
+  - `scripts/deploy remote` runs the Linux deploy over SSH on `$TODO_DEPLOY_HOST`. Plain `scripts/deploy` on macOS runs `mac`, then `ios`, then this when that variable is set.
   - The PKGBUILD has a fixed `pkgver`, because a `pkgver()` function would rewrite the tracked file on every build.
