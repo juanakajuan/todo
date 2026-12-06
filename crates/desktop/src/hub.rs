@@ -74,7 +74,9 @@ impl Hub {
         };
         hub.update_tray();
         if hub.server.is_none() {
-            eprintln!("TODO_SERVER_URL not set, running local-only");
+            eprintln!(
+                "no server URL (TODO_SERVER_URL or ~/.config/todo/server-url), running local-only"
+            );
         } else {
             cx.spawn(async move |this, cx| {
                 loop {

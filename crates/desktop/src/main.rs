@@ -788,6 +788,17 @@ impl TodoApp {
     }
 }
 
+/// `TODO_SERVER_URL`, else the first line of `<config dir>/todo/server-url`, so an app
+/// started from the desktop menu or Dock syncs without a shell environment.
+fn server_url() -> Option<String> {
+    if let Ok(url) = std::env::var("TODO_SERVER_URL") {
+        return Some(url);
+    }
+    let file = std::fs::read_to_string(dirs::config_dir()?.join("todo/server-url")).ok()?;
+    let url = file.lines().next()?.trim();
+    (!url.is_empty()).then(|| url.to_owned())
+}
+
 fn local_db_path() -> std::path::PathBuf {
     if let Ok(p) = std::env::var("TODO_LOCAL_DB") {
         return p.into();
@@ -806,6 +817,7 @@ fn open_window(hub: Entity<Hub>, cx: &mut App) {
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            app_id: Some("todo".into()),
             ..Default::default()
         },
         |window, cx| cx.new(|cx| TodoApp::new(hub, window, cx)),
@@ -828,7 +840,7 @@ fn show_window(cx: &mut App) {
 
 fn main() {
     let store = Store::open(local_db_path()).expect("open local database");
-    let server = std::env::var("TODO_SERVER_URL").ok();
+    let server = server_url();
     Application::new().run(|cx: &mut App| {
         cx.set_global(Theme::dark());
         bind_keys(cx);
