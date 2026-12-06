@@ -98,6 +98,7 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - `ios/project.yml` is the source of truth. After you add or move files, run `xcodegen` in `ios/` to regenerate `Todo.xcodeproj`. The project file is committed too, so Xcode opens it directly.
 - `ios/Signing.xcconfig` turns on automatic signing and includes the gitignored `ios/Local.xcconfig`, which holds `DEVELOPMENT_TEAM`.
 - The App Group `group.com.juanakajuan.todo` is enabled on the app and widget App IDs. `ENTITLEMENTS_ALLOWED[sdk=iphonesimulator*]` keeps the group in simulator builds that have no team.
+- The app icon (default, dark and tinted) is rendered by `swift scripts/make-app-icon.swift`, run from `ios/`. It uses the same design as `packaging/arch/todo.svg`.
 - Test with `xcodebuild test -project ios/Todo.xcodeproj -scheme Todo -destination 'platform=iOS Simulator,name=iPhone 18 Pro'`. The tests are Swift Testing, in `TodoTests`.
 
 **Code**
