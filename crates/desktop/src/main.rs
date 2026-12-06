@@ -11,8 +11,8 @@ use chrono::{NaiveDate, NaiveDateTime};
 use due::{DueError, Urgency, label, parse_due};
 use gpui::{
     Action, App, Application, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable, Global,
-    KeyBinding, Subscription, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px,
-    size,
+    KeyBinding, ScrollHandle, Subscription, Window, WindowBounds, WindowOptions, actions, div,
+    prelude::*, px, size,
 };
 use hub::{Hub, HubEvent, load};
 use input::{InputEvent, TextInput};
@@ -108,6 +108,8 @@ struct TodoApp {
     add_input: Entity<TextInput>,
     new_list_input: Entity<TextInput>,
     selected: Option<TaskId>,
+    task_scroll: ScrollHandle,
+    sidebar_scroll: ScrollHandle,
     /// The local clock. Tests replace it so "today" is deterministic.
     now: fn() -> NaiveDateTime,
 }
@@ -216,6 +218,8 @@ impl TodoApp {
             add_input,
             new_list_input,
             selected: None,
+            task_scroll: ScrollHandle::new(),
+            sidebar_scroll: ScrollHandle::new(),
             now,
         };
         app.refresh(snapshot);
@@ -291,6 +295,9 @@ impl TodoApp {
         let task = Task::new(self.current, title);
         self.selected = Some(task.id);
         self.save(task, cx);
+        if let Some(ix) = self.selected_index() {
+            self.task_scroll.scroll_to_item(ix);
+        }
     }
 
     fn list_name(&self, id: ListId) -> &str {
@@ -416,6 +423,7 @@ impl TodoApp {
             None => last,
         };
         self.selected = Some(self.tasks[ix].id);
+        self.task_scroll.scroll_to_item(ix);
         cx.notify();
     }
 
@@ -611,39 +619,51 @@ impl TodoApp {
             .bg(theme.surface)
             .border_r_1()
             .border_color(theme.border)
-            .children(
-                self.sidebar()
-                    .into_iter()
-                    .enumerate()
-                    .map(|(ix, (id, name))| {
-                        let current = id == self.current;
-                        div()
-                            .id(("list", ix))
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .when(current, |d| {
-                                d.bg(theme.surface_hover).text_color(theme.accent)
-                            })
-                            .hover(|s| s.bg(theme.surface_hover))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                                this.switch_to(id, cx);
-                                if event.click_count() >= 2 {
-                                    this.start_rename(id, window, cx);
-                                }
-                            }))
-                            .child(match &self.mode {
-                                Mode::RenamingList {
-                                    id: renaming,
-                                    input,
-                                    ..
-                                } if *renaming == id => div().child(input.clone()),
-                                _ => div().child(name),
-                            })
-                    }),
+            .child(
+                div()
+                    .id("sidebar-lists")
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.sidebar_scroll)
+                    .children(
+                        self.sidebar()
+                            .into_iter()
+                            .enumerate()
+                            .map(|(ix, (id, name))| {
+                                let current = id == self.current;
+                                div()
+                                    .id(("list", ix))
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .when(current, |d| {
+                                        d.bg(theme.surface_hover).text_color(theme.accent)
+                                    })
+                                    .hover(|s| s.bg(theme.surface_hover))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(
+                                        move |this, event: &ClickEvent, window, cx| {
+                                            this.switch_to(id, cx);
+                                            if event.click_count() >= 2 {
+                                                this.start_rename(id, window, cx);
+                                            }
+                                        },
+                                    ))
+                                    .child(match &self.mode {
+                                        Mode::RenamingList {
+                                            id: renaming,
+                                            input,
+                                            ..
+                                        } if *renaming == id => div().child(input.clone()),
+                                        _ => div().child(name),
+                                    })
+                            }),
+                    ),
             )
-            .child(div().flex_1())
             .child(
                 div()
                     .px_2()
@@ -693,11 +713,22 @@ impl TodoApp {
             .when(self.tasks.is_empty(), |d| {
                 d.child(div().text_color(theme.text_muted).child("No tasks"))
             })
-            .children(
-                self.tasks
-                    .iter()
-                    .enumerate()
-                    .map(|(ix, task)| self.render_task(ix, task, today, cx)),
+            .child(
+                div()
+                    .id("tasks")
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.task_scroll)
+                    .children(
+                        self.tasks
+                            .iter()
+                            .enumerate()
+                            .map(|(ix, task)| self.render_task(ix, task, today, cx)),
+                    ),
             )
     }
 
