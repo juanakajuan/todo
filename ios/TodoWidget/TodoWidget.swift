@@ -39,7 +39,7 @@ struct DueProvider: TimelineProvider {
 
     static func entry(at date: Date) -> DueEntry {
         let today = CalendarDay(date)
-        guard let container = try? Storage.readOnlyContainer() else {
+        guard let container = try? Storage.widgetContainer() else {
             return DueEntry(date: date, rows: [])
         }
         let context = ModelContext(container)
@@ -78,10 +78,19 @@ struct DueView: View {
                 Spacer()
             } else {
                 ForEach(entry.rows.prefix(capacity)) { row in
-                    Text(row.title)
-                        .font(.subheadline)
-                        .lineLimit(1)
-                        .foregroundStyle(row.overdue ? Theme.danger : Theme.text)
+                    HStack(spacing: 8) {
+                        Button(intent: CompleteTaskIntent(taskID: row.id)) {
+                            Image(systemName: "circle")
+                                .font(.title3)
+                                .foregroundStyle(Theme.textMuted)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Mark done")
+                        Text(row.title)
+                            .font(.subheadline)
+                            .lineLimit(1)
+                            .foregroundStyle(row.overdue ? Theme.danger : Theme.text)
+                    }
                 }
                 if entry.rows.count > capacity {
                     Text("+\(entry.rows.count - capacity) more")

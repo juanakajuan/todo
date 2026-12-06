@@ -39,7 +39,7 @@ enum ReminderPlanner {
     static let maxIndividual = 3
     /// iOS keeps at most 64 pending local notifications.
     static let maxScheduled = 60
-    static let idPrefix = "todo."
+    static let idPrefix = ReminderID.prefix
 
     static func plan(
         tasks: [DueTask], now: Date, ledger: [String: Date], calendar: Calendar = .current
@@ -85,7 +85,7 @@ enum ReminderPlanner {
                 for task in members {
                     reminders.append(
                         Reminder(
-                            id: "\(idPrefix)task.\(task.key)" + (immediate ? ".\(stamp)" : ""),
+                            id: "\(ReminderID.taskPrefix(task.id))\(task.due.text)" + (immediate ? ".\(stamp)" : ""),
                             title: task.title,
                             body: "\(task.listName) · \(task.due < fireDay ? "overdue" : "due today")",
                             fire: fire, keys: [task.key]))

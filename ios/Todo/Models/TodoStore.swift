@@ -90,8 +90,8 @@ final class TodoStore {
     }
 
     func setDone(_ task: TaskItem, _ done: Bool) {
-        task.done = done
-        touch(task)
+        task.setDone(done, at: stamp)
+        commit()
     }
 
     func setDue(_ task: TaskItem, _ due: CalendarDay?) {

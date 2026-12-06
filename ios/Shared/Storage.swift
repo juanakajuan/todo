@@ -49,11 +49,11 @@ enum Storage {
             for: schema, configurations: ModelConfiguration(schema: schema, url: group))
     }
 
-    /// The widget's view of the same database. It never writes.
-    static func readOnlyContainer() throws -> ModelContainer {
+    /// The widget extension's handle on the app's database. The timeline only reads; the
+    /// complete-task intent writes through it, and SQLite arbitrates between the two processes.
+    static func widgetContainer() throws -> ModelContainer {
         let url = groupStoreURL ?? legacyURL
         return try ModelContainer(
-            for: schema,
-            configurations: ModelConfiguration(schema: schema, url: url, allowsSave: false))
+            for: schema, configurations: ModelConfiguration(schema: schema, url: url))
     }
 }

@@ -47,6 +47,26 @@ final class TaskItem {
             priority: priority, done: done, updatedAt: updatedAt, deleted: deleted)
     }
 
+    /// The one way a task becomes done or undone: the app's `TodoStore` and the widget's intent
+    /// both come through here, so `updated_at` is always stamped with the change.
+    func setDone(_ done: Bool, at stamp: Timestamp) {
+        self.done = done
+        updatedAt = stamp
+    }
+
+    /// Marks the live task `id` done and saves. Returns nil when it is gone, deleted or already done.
+    @discardableResult
+    static func complete(id: UUID, in context: ModelContext, at stamp: Timestamp) throws -> TaskItem? {
+        var descriptor = FetchDescriptor<TaskItem>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        guard let task = try context.fetch(descriptor).first, !task.deleted, !task.done else {
+            return nil
+        }
+        task.setDone(true, at: stamp)
+        try context.save()
+        return task
+    }
+
     func apply(_ wire: WireTask) {
         listID = wire.listID.uuid
         title = wire.title
