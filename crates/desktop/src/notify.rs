@@ -22,6 +22,15 @@ impl Notice {
     }
 }
 
+fn is_due(task: &Task, today: NaiveDate) -> bool {
+    !task.done && !task.deleted && task.due.is_some_and(|due| due <= today)
+}
+
+/// How many live, undone tasks are due today or overdue. The tray shows it.
+pub fn due_count(tasks: &[Task], today: NaiveDate) -> usize {
+    tasks.iter().filter(|t| is_due(t, today)).count()
+}
+
 /// Live, undone tasks due today or earlier, from `NOTIFY_HOUR` on, whose (task, due date)
 /// pair `is_new` accepts. `is_new` is called at most once per candidate and may record
 /// the pair, so it only sees tasks that would otherwise be announced.
@@ -35,8 +44,7 @@ pub fn notifiable(
     }
     tasks
         .iter()
-        .filter(|t| !t.done && !t.deleted)
-        .filter(|t| t.due.is_some_and(|due| due <= now.date()))
+        .filter(|t| is_due(t, now.date()))
         .filter(|t| is_new(t.id, t.due.expect("filtered on due")))
         .collect()
 }
@@ -127,6 +135,25 @@ mod tests {
             titles(&notifiable(&tasks, at(5, 10, 0), all_new)),
             ["today", "overdue"]
         );
+    }
+
+    #[test]
+    fn due_count_covers_today_and_overdue_but_not_future_undated_done_or_deleted() {
+        let mut done = task("done", Some(d(5)));
+        done.done = true;
+        let mut gone = task("gone", Some(d(5)));
+        gone.deleted = true;
+        let tasks = [
+            task("today", Some(d(5))),
+            task("overdue", Some(d(2))),
+            task("future", Some(d(6))),
+            task("undated", None),
+            done,
+            gone,
+        ];
+        assert_eq!(due_count(&tasks, d(5)), 2);
+        assert_eq!(due_count(&tasks, d(1)), 0);
+        assert_eq!(due_count(&[], d(5)), 0);
     }
 
     #[test]
