@@ -6,7 +6,7 @@ A personal todo app: a Rust desktop app (GPUI), a native SwiftUI iOS app, and a 
 
 - **Desktop:** Rust + GPUI (gpui 0.2.2, pinned). Native look on Linux is not a goal. It is developed on macOS and run on CachyOS (KDE).
 - **iOS:** SwiftUI + SwiftData. It must feel fully native.
-- **Sync:** a server we host ourselves, in Rust (Axum + SQLite). It runs on the MacBook (plugged in, sleep disabled), because the CachyOS PC is switched off at night. It listens on `127.0.0.1:8787`, and `tailscale serve --bg --tcp 8787 tcp://127.0.0.1:8787` exposes it to the tailnet. That avoids the macOS firewall, which blocks incoming connections to the unsigned server binary. A launchd agent (`~/Library/LaunchAgents/dev.todo.server.plist`, outside the repo) runs `~/.local/bin/todo-server` at login. Sync is last-write-wins on `updated_at`, and deletions are tombstones (`deleted: true`).
+- **Sync:** a server we host ourselves, in Rust (Axum + SQLite). It runs on the CachyOS PC as a systemd user service (`packaging/systemd/todo-server.service`, lingering enabled so it starts at boot), listening on `127.0.0.1:8787`. `tailscale serve --bg --tcp 8787 tcp://127.0.0.1:8787` exposes it to the tailnet. The PC is off at night, so other devices sync when it's back; every client keeps a full local copy. Sync is last-write-wins on `updated_at`, and deletions are tombstones (`deleted: true`).
 - **Shared code:** `todo-core` is shared between the server and the desktop app. iOS writes its own models against the same JSON shape.
 - **Theme:** neutral dark. Semantic tokens live in `crates/desktop/src/theme.rs`. The accent is `#0A84FF`, which is iOS's own blue in dark mode. iOS mirrors the same token names.
 
@@ -29,4 +29,4 @@ A personal todo app: a Rust desktop app (GPUI), a native SwiftUI iOS app, and a 
 2. [x] Sync: `PUT /tasks` that merges changes, plus local SQLite and background sync in the desktop app
 3. [ ] Desktop features: add, edit and delete tasks, lists, keyboard shortcuts, tray icon, notifications
 4. [ ] iOS app (SwiftUI + SwiftData), widget, swipe actions
-5. [ ] PKGBUILD for the CachyOS desktop app, a launchd agent for the server on the MacBook, and Xcode sideloading
+5. [ ] PKGBUILD for the CachyOS desktop app, and Xcode sideloading

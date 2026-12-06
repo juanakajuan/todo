@@ -1,0 +1,15 @@
+[Unit]
+Description=todo sync server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStartPre=/usr/bin/mkdir -p %h/.local/share/todo
+ExecStart=%h/.local/bin/todo-server
+Environment=TODO_ADDR=127.0.0.1:8787
+Environment=TODO_DB=%h/.local/share/todo/server.sqlite
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
