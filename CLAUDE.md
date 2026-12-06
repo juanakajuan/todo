@@ -58,6 +58,7 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - `TodoApp` is only the view. It is built from the hub's `Arc<Mutex<Store>>`, reloads on `HubEvent::Synced`, and calls `Hub::edited` after each save.
 - The window title is `Todo` and the app id is `todo`, which matches `packaging/arch/todo.desktop`. Both are set after the window is created, because GPUI's Wayland backend ignores them in `WindowOptions`.
 - `input.rs` is the text input, ported from GPUI's example.
+- The task list and the sidebar's lists each scroll in an `overflow_y_scroll` container with a `ScrollHandle` (`task_scroll`, `sidebar_scroll`). Keyboard selection, adding a task and `Space` call `scroll_to_item`, so the selected task stays in view.
 
 **Lists**
 - The sidebar shows Inbox, then the live lists by name. `TodoApp::current` decides where new tasks go.
