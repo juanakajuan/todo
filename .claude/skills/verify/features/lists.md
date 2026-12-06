@@ -22,10 +22,11 @@ Preconditions:
 
 - Baseline state. `$V doctor` is all `ok`.
 
-- **Create.** Run `$V key ctrl+shift+n`, `$V type "Home"`, `$V key enter`, `$V key esc`. `$V sql "select json_extract(body,'$.name'), id from lists"` shows `Home`. The sidebar shows `Inbox`, `Home`.
+- **Create.** Run `$V key ctrl+shift+n`, `$V type "Home"`, `$V key enter`, `$V key esc`. `$V sql "select json_extract(body,'$.name'), id from lists"` shows `Home`. The sidebar shows `Inbox`, `Home`, and `Home` is already the current list.
 - **Switch and add.** Run `$V key ctrl+2`, `$V key ctrl+n`, `$V type "Fix sink"`, `$V key enter`, `$V key esc`. `$V shot list-home` shows the heading `Home` and the row `Fix sink`. `$V tasks` shows the Home list id on `Fix sink`. `$V key ctrl+1` returns to Inbox, and `Fix sink` is not there.
 - **Switch with a click.** Run `$V click 200 150` (the 2nd sidebar entry). The heading reads `Home`.
 - **Rename.** On Home, run `$V key ctrl+r`, `$V key ctrl+a`, `$V type "House"`, `$V key enter`. The sidebar, the heading, and the `lists` row all read `House`.
+- **Rename with a double-click.** Run `$V click 200 150 2`. `$V shot` shows a caret in the sidebar entry. `$V key esc` cancels.
 - **Inbox is fixed.** Run `$V key ctrl+1`, `$V key ctrl+r`, and `$V key ctrl+shift+backspace`. Nothing changes, and `$V sql "select count(*) from lists"` does not change.
 - **Delete.** Run `$V key ctrl+2` and `$V key ctrl+shift+backspace`. The app shows Inbox. The list row and each of its tasks have `deleted` = 1.
 

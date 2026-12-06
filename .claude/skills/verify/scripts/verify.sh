@@ -30,7 +30,7 @@ cmd_up() {
   (cd "$ROOT" && cargo build -q -p desktop -p server) || die "build failed"
   rm -rf "$DATA"
   EVIDENCE=$DIR/$(date +%Y%m%d-%H%M%S) # fresh per launch; $DIR/latest points at it
-  mkdir -p "$DATA" "$EVIDENCE"
+  mkdir -p "$DATA/appconfig" "$EVIDENCE"
   ln -sfn "$(basename "$EVIDENCE")" "$DIR/latest"
   echo "EVIDENCE=$EVIDENCE" >"$STATE"
 
@@ -58,8 +58,9 @@ printf 'DISPLAY=%q\nXAUTHORITY=%q\nNESTED_WAYLAND=%q\nNESTED_DBUS=%q\n' \
 dbus-monitor --session "interface='org.freedesktop.Notifications',member='Notify'" \
   >"$EVIDENCE/notifications.log" 2>&1 &
 # Unset WAYLAND_DISPLAY so GPUI takes its X11 backend: XTEST input needs X11.
-# Unset TODO_SERVER_URL so the real sync server is never touched.
-env -u WAYLAND_DISPLAY -u TODO_SERVER_URL TODO_LOCAL_DB="$DATA/local.sqlite" \
+# Unset TODO_SERVER_URL and point XDG_CONFIG_HOME at an empty dir, so neither the
+# variable nor ~/.config/todo/server-url can lead the app to the real sync server.
+env -u WAYLAND_DISPLAY -u TODO_SERVER_URL XDG_CONFIG_HOME="$DATA/appconfig" TODO_LOCAL_DB="$DATA/local.sqlite" \
   ${url:+TODO_SERVER_URL=$url} "$ROOT/target/debug/desktop" >"$DATA/app.log" 2>&1 &
 echo "APP_PID=\$!" >>"$STATE"
 mv "$DATA/session.env.tmp" "$DATA/session.env"
@@ -100,6 +101,10 @@ cmd_doctor() {
     remote=$(tr '\0' '\n' <"/proc/$APP_PID/environ" | sed -n 's/^TODO_SERVER_URL=//p')
     [[ $remote == "${SERVER_URL:-}" ]] && ok "app syncs with: ${remote:-nothing (local-only)}" \
       || fail "app TODO_SERVER_URL=$remote is not this run's scratch server"
+    local cfg
+    cfg=$(tr '\0' '\n' <"/proc/$APP_PID/environ" | sed -n 's/^XDG_CONFIG_HOME=//p')
+    [[ ! -e ${cfg:-$HOME/.config}/todo/server-url ]] && ok "no server-url file in ${cfg:-$HOME/.config}/todo" \
+      || fail "app would read ${cfg:-$HOME/.config}/todo/server-url (the real server)"
   else
     fail "app is not running"
   fi
