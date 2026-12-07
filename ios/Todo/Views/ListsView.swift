@@ -49,15 +49,12 @@ struct ListsView: View {
                     }
                     .listRowBackground(Theme.surface)
                     .contextMenu {
-                        Button("Rename", systemImage: "pencil") {
-                            draft = list.name
-                            renaming = list
-                        }
+                        renameButton(list)
+                        deleteButton(list)
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button("Delete", systemImage: "trash", role: .destructive) {
-                            pendingDelete = list
-                        }
+                        deleteButton(list)
+                        renameButton(list).tint(Theme.accent)
                     }
                 }
             }
@@ -101,6 +98,18 @@ struct ListsView: View {
             Text("Its tasks are deleted too.")
         }
         .sheet(isPresented: $showingSettings) { SettingsView() }
+    }
+
+    // Swipe and long-press offer the same actions, so either gesture finds them all.
+    private func renameButton(_ list: TaskList) -> some View {
+        Button("Rename", systemImage: "pencil") {
+            draft = list.name
+            renaming = list
+        }
+    }
+
+    private func deleteButton(_ list: TaskList) -> some View {
+        Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = list }
     }
 
     private func row(_ title: String, systemImage: String, count: Int) -> some View {
