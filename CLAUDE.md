@@ -7,6 +7,10 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - **The repo is public.** Never commit a server address, Tailscale IP, hostname, Apple team ID or device ID. Each of these comes from an env var or a gitignored file. Scan the diff before you commit.
 - **There is no auth on sync.** Tailscale is the access control. Don't add tokens; the user rejected them.
 - **Track open work as GitHub issues.** Label each issue when you create it, with a label from `gh label list`.
+- **Show visible changes in issues and PRs.** When an issue reports, or a PR changes, something a user can see, add screenshots. Use a short video for motion, such as an animation, a swipe or a sheet transition. A PR shows before and after.
+  - iOS: `xcrun simctl io booted screenshot` or `recordVideo`, or save shots from a UI test (`TEST_RUNNER_SHOT_DIR`). Desktop: the `verify` skill.
+  - `gh` can't upload images. Publish the media as a private Artifact page and link it in the issue or PR body.
+  - Check every frame first: no server URL, tailnet hostname or device name may show, for example on the Settings screen.
 
 ## Decisions
 
