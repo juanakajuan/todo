@@ -136,6 +136,7 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - `TodoUITests` (scheme `TodoUITests`, run by hand) drives the app against a seeded local server.
 - Pass `TEST_RUNNER_TODO_SERVER_URL` and `TEST_RUNNER_SHOT_DIR`.
 - `TODO_IN_MEMORY=1` starts the app on an empty database.
+- `ThemeTests` needs no server. It samples screenshot pixels to check that sheet rows use `Theme.surface`.
 
 ## Build and deploy
 

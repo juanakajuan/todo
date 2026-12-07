@@ -78,19 +78,22 @@ struct DueSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                let today = CalendarDay(Date())
-                choice("Today", systemImage: "sun.max", today)
-                choice("Tomorrow", systemImage: "sunrise", today.adding(days: 1))
-                choice("Next Week", systemImage: "calendar.badge.clock", today.adding(days: 7))
-                Button("Pick Date…", systemImage: "calendar") { withAnimation { picking.toggle() } }
-                if picking {
-                    DatePicker("Date", selection: $date, displayedComponents: .date)
-                        .datePickerStyle(.graphical)
-                    Button("Set Date") { apply(CalendarDay(date)) }
+                Section {
+                    let today = CalendarDay(Date())
+                    choice("Today", systemImage: "sun.max", today)
+                    choice("Tomorrow", systemImage: "sunrise", today.adding(days: 1))
+                    choice("Next Week", systemImage: "calendar.badge.clock", today.adding(days: 7))
+                    Button("Pick Date…", systemImage: "calendar") { withAnimation { picking.toggle() } }
+                    if picking {
+                        DatePicker("Date", selection: $date, displayedComponents: .date)
+                            .datePickerStyle(.graphical)
+                        Button("Set Date") { apply(CalendarDay(date)) }
+                    }
+                    if task.due != nil {
+                        Button("Clear", systemImage: "xmark.circle", role: .destructive) { apply(nil) }
+                    }
                 }
-                if task.due != nil {
-                    Button("Clear", systemImage: "xmark.circle", role: .destructive) { apply(nil) }
-                }
+                .listRowBackground(Theme.surface)
             }
             .themedList()
             .navigationTitle("Due")
