@@ -12,6 +12,33 @@ pub struct Notice {
     pub body: String,
 }
 
+/// The bundle id of `Todo.app`, which macOS shows as the sender of each notification.
+#[cfg(target_os = "macos")]
+const BUNDLE_ID: &str = "com.juanakajuan.todo";
+
+/// Whether `exe` is `<name>.app/Contents/MacOS/<exe>`, the layout `packaging/macos/bundle` builds.
+#[cfg(any(target_os = "macos", test))]
+fn in_app_bundle(exe: &std::path::Path) -> bool {
+    let mut parents = exe.ancestors().skip(1);
+    parents
+        .next()
+        .is_some_and(|dir| dir.ends_with("Contents/MacOS"))
+        && parents
+            .nth(1)
+            .is_some_and(|app| app.extension().is_some_and(|ext| ext == "app"))
+}
+
+/// Without this, macOS attributes our notifications to Finder. The id is only known to
+/// `LaunchServices` when we run from the bundle, and the call can be made once, so a bare
+/// `cargo run` binary skips it.
+#[cfg(target_os = "macos")]
+pub fn use_bundle_identity() {
+    let bundled = std::env::current_exe().is_ok_and(|exe| in_app_bundle(&exe));
+    if bundled && let Err(err) = notify_rust::set_application(BUNDLE_ID) {
+        eprintln!("notifications: could not claim {BUNDLE_ID}: {err}");
+    }
+}
+
 impl Notice {
     pub fn send(&self) -> Result<(), notify_rust::error::Error> {
         notify_rust::Notification::new()
@@ -89,6 +116,19 @@ mod tests {
     use todo_core::INBOX;
 
     use super::*;
+
+    #[test]
+    fn only_executables_inside_an_app_bundle_use_the_bundle_identity() {
+        use std::path::Path;
+        assert!(in_app_bundle(Path::new(
+            "/Users/me/Applications/Todo.app/Contents/MacOS/todo"
+        )));
+        assert!(!in_app_bundle(Path::new("/repo/target/debug/desktop")));
+        assert!(!in_app_bundle(Path::new(
+            "/x/Todo.app/Contents/Resources/todo"
+        )));
+        assert!(!in_app_bundle(Path::new("/x/Todo/Contents/MacOS/todo")));
+    }
 
     fn d(day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 12, day).unwrap()

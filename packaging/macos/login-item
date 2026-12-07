@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Opt in or out of opening Todo.app at login.
+#   packaging/macos/login-item on <path to Todo.app>
+#   packaging/macos/login-item off
+#   packaging/macos/login-item status
+# The agent is loaded by launchd at the next login, so nothing is started or stopped now.
+set -euo pipefail
+label=com.juanakajuan.todo
+plist="$HOME/Library/LaunchAgents/$label.plist"
+
+case "${1:-}" in
+  on)
+    app=${2:?usage: login-item on <path to Todo.app>}
+    [[ -d $app ]] || { echo "login-item: $app is not a directory" >&2; exit 1; }
+    app=$(cd "$app" && pwd)
+    mkdir -p "$(dirname "$plist")"
+    rm -f "$plist"
+    plutil -create xml1 "$plist"
+    plutil -insert Label -string "$label" "$plist"
+    plutil -insert ProgramArguments -array "$plist"
+    plutil -insert ProgramArguments.0 -string /usr/bin/open "$plist"
+    plutil -insert ProgramArguments.1 -string -a "$plist"
+    plutil -insert ProgramArguments.2 -string "$app" "$plist"
+    plutil -insert RunAtLoad -bool true "$plist"
+    plutil -lint "$plist" >/dev/null
+    echo "login-item: on, opens $app at login"
+    ;;
+  off)
+    rm -f "$plist"
+    echo "login-item: off"
+    ;;
+  status)
+    if [[ -f $plist ]]; then echo on; else echo off; fi
+    ;;
+  *) echo "usage: login-item on <path to Todo.app> | off | status" >&2; exit 2 ;;
+esac

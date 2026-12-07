@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Checks the bundler and the login item against a stub executable and a throwaway HOME.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+expect() { [[ $2 == "$3" ]] || fail "$1: expected '$3', got '$2'"; }
+plist_value() { plutil -extract "$2" raw -o - "$1/Contents/Info.plist"; }
+
+cp /usr/bin/true "$work/stub"
+cargo_version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/crates/desktop/Cargo.toml" | head -n1)
+app="$work/out/Todo.app"
+
+"$here/bundle" "$work/stub" "$work/out" >/dev/null
+"$here/bundle" "$work/stub" "$work/out" >/dev/null || fail "bundling a second time over an existing app"
+
+expect "bundle id" "$(plist_value "$app" CFBundleIdentifier)" com.juanakajuan.todo
+expect "executable name" "$(plist_value "$app" CFBundleExecutable)" todo
+expect "LSUIElement" "$(plist_value "$app" LSUIElement)" false
+expect "short version" "$(plist_value "$app" CFBundleShortVersionString)" "$cargo_version"
+expect "build version" "$(plist_value "$app" CFBundleVersion)" "$cargo_version"
+[[ -x $app/Contents/MacOS/todo ]] || fail "Contents/MacOS/todo is not executable"
+[[ -f $app/Contents/Resources/todo.icns ]] || fail "Contents/Resources/todo.icns is missing"
+
+iconset="$work/roundtrip.iconset"
+iconutil -c iconset "$app/Contents/Resources/todo.icns" -o "$iconset"
+expect "largest icon width" "$(sips -g pixelWidth "$iconset/icon_512x512@2x.png" | awk '/pixelWidth/ {print $2}')" 1024
+expect "icon has alpha" "$(sips -g hasAlpha "$iconset/icon_512x512@2x.png" | awk '/hasAlpha/ {print $2}')" yes
+
+codesign --verify --strict "$app" 2>"$work/codesign.err" || fail "codesign --verify: $(cat "$work/codesign.err")"
+
+home="$work/home"
+agent="$home/Library/LaunchAgents/com.juanakajuan.todo.plist"
+mkdir -p "$home"
+expect "status before on" "$(HOME=$home "$here/login-item" status)" off
+HOME=$home "$here/login-item" on "$app" >/dev/null
+expect "status after on" "$(HOME=$home "$here/login-item" status)" on
+plutil -lint "$agent" >/dev/null || fail "login item plist is not valid"
+expect "agent label" "$(plutil -extract Label raw -o - "$agent")" com.juanakajuan.todo
+expect "agent RunAtLoad" "$(plutil -extract RunAtLoad raw -o - "$agent")" true
+expect "agent program" "$(plutil -extract ProgramArguments.0 raw -o - "$agent")" /usr/bin/open
+expect "agent app flag" "$(plutil -extract ProgramArguments.1 raw -o - "$agent")" -a
+expect "agent app path" "$(plutil -extract ProgramArguments.2 raw -o - "$agent")" "$app"
+HOME=$home "$here/login-item" on "$app" >/dev/null || fail "turning the login item on twice"
+HOME=$home "$here/login-item" off >/dev/null
+[[ ! -e $agent ]] || fail "login item plist still exists after off"
+expect "status after off" "$(HOME=$home "$here/login-item" status)" off
+HOME=$home "$here/login-item" off >/dev/null || fail "turning the login item off twice"
+
+echo "packaging/macos: all checks passed"

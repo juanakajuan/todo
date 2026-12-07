@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Builds and installs the todo app on this machine's platforms.
 #   scripts/deploy          everything this machine can deploy
+#   scripts/deploy mac      macOS: build the desktop app as Todo.app and install it in
+#                           $TODO_APP_DIR (default ~/Applications)
+#   scripts/deploy login on|off
+#                           macOS: open the installed Todo.app at login, or stop doing so
 #   scripts/deploy ios      macOS: build Release and install on the connected or paired iPhone
 #   scripts/deploy linux    Linux: build and install the package (desktop app + sync server),
 #                           then restart the server
@@ -42,6 +46,35 @@ ios() {
   echo "iOS: installed. Open Todo on the phone."
 }
 
+app_dir=${TODO_APP_DIR:-$HOME/Applications}
+
+mac() {
+  local login_item="$root/packaging/macos/login-item" installed="$app_dir/Todo.app"
+  echo "==> macOS: building the desktop app"
+  (cd "$root" && cargo build --release --locked -p desktop)
+  mkdir -p "$root/target/macos" "$app_dir"
+  "$root/packaging/macos/bundle" "$root/target/release/desktop" "$root/target/macos"
+  rm -rf "$installed"
+  ditto "$root/target/macos/Todo.app" "$installed"
+  # The app claims its bundle id for notifications only if LaunchServices already knows it.
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$installed"
+  if [[ $("$login_item" status) == on ]]; then
+    "$login_item" on "$installed"
+  fi
+  echo "macOS: installed $installed"
+  if pgrep -f "$installed/Contents/MacOS/todo" >/dev/null; then
+    echo "macOS: the desktop app is still running the old build. Quit it from the tray and reopen it."
+  fi
+}
+
+login() {
+  case "${1:-}" in
+    on) "$root/packaging/macos/login-item" on "$app_dir/Todo.app" ;;
+    off) "$root/packaging/macos/login-item" off ;;
+    *) echo "usage: scripts/deploy login on|off" >&2; return 2 ;;
+  esac
+}
+
 linux() {
   local old_unit="$HOME/.config/systemd/user/todo-server.service"
   echo "==> Linux: building the package"
@@ -68,12 +101,13 @@ remote() {
 }
 
 case "${1:-}" in
-  ios | linux | remote) "$1" ;;
+  ios | linux | remote | mac) "$1" ;;
+  login) login "${2:-}" ;;
   "")
     case "$(uname -s)" in
-      Darwin) ios; if [[ -n ${TODO_DEPLOY_HOST:-} ]]; then remote; fi ;;
+      Darwin) mac; ios; if [[ -n ${TODO_DEPLOY_HOST:-} ]]; then remote; fi ;;
       Linux) linux ;;
     esac
     ;;
-  *) echo "usage: scripts/deploy [ios|linux|remote]" >&2; exit 2 ;;
+  *) echo "usage: scripts/deploy [mac|login on|login off|ios|linux|remote]" >&2; exit 2 ;;
 esac
