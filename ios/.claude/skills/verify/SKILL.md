@@ -74,7 +74,7 @@ The handles that matter, from `ios/Todo/Views`:
 
 - **Lists screen:** rows `cell:Inbox` and `cell:<list name>`, toolbar `id:settings` and `id:addList`. Long-press a list row for `button:Rename`. `reveal cell:<name> trailing`, then `button:Delete`, then `button:Delete List and Tasks`.
 - **Task list:** `id:quickAdd` (submit with `\n`; the keyboard stays up). Each row's checkbox is `cell:<title> > button:Mark done` (or `Mark not done` once done). Tapping the row text opens the edit sheet (`id:editTitle`, `button:Save`, `button:Cancel`). `reveal cell:<title> trailing` shows `button:Due` and `button:Delete`. `reveal ... leading` shows `button:Done`/`button:Undo`.
-- **Due sheet:** `button:Today`, `button:Tomorrow`, `button:Next Week`, `button:Pick Date…`, `button:Clear`.
+- **Due picker** (the Due sheet, and the Edit sheet below Priority): `button:Today`, `button:Tomorrow`, `button:Next Week`, `button:No Due Date` (only when a date is set), and the calendar `id:dueCalendar`, whose days are buttons like `'button:Monday, December 21'`. In the Due sheet any choice applies and closes the sheet; in the Edit sheet it applies on `Save`.
 
 A command exits 1 and prints `err` with the reason (`not found after 5.0s: cell:Nope`) when it fails. The driver keeps running.
 
