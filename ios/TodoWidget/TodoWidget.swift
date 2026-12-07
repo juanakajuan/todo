@@ -5,7 +5,7 @@ import WidgetKit
 struct DueRow: Identifiable, Sendable {
     var id: UUID
     var title: String
-    var overdue: Bool
+    var label: DueLabel
 }
 
 struct DueEntry: TimelineEntry {
@@ -18,8 +18,12 @@ struct DueProvider: TimelineProvider {
         DueEntry(
             date: .now,
             rows: [
-                DueRow(id: UUID(), title: "Pay rent", overdue: true),
-                DueRow(id: UUID(), title: "Call the dentist", overdue: false),
+                DueRow(
+                    id: UUID(), title: "Pay rent",
+                    label: DueLabel(text: "Overdue", urgency: .overdue)),
+                DueRow(
+                    id: UUID(), title: "Call the dentist",
+                    label: DueLabel(text: "Today", urgency: .today)),
             ])
     }
 
@@ -44,8 +48,8 @@ struct DueProvider: TimelineProvider {
         }
         let context = ModelContext(container)
         let tasks = (try? context.fetch(FetchDescriptor<TaskItem>())) ?? []
-        let rows = dueNow(tasks, today: today).map {
-            DueRow(id: $0.id, title: $0.title, overdue: $0.due.map { $0 < today } ?? false)
+        let rows = dueNow(tasks, today: today).compactMap { task in
+            task.due.map { DueRow(id: task.id, title: task.title, label: dueLabel(for: $0, today: today)) }
         }
         return DueEntry(date: date, rows: rows)
     }
@@ -67,7 +71,8 @@ struct DueView: View {
                 if !entry.rows.isEmpty {
                     Text("\(entry.rows.count)")
                         .font(.headline.monospacedDigit())
-                        .foregroundStyle(entry.rows.contains(where: \.overdue) ? Theme.danger : Theme.accent)
+                        .foregroundStyle(
+                            Theme.due(entry.rows.contains { $0.label.urgency == .overdue } ? .overdue : .today))
                 }
             }
             if entry.rows.isEmpty {
@@ -86,10 +91,7 @@ struct DueView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Mark done")
-                        Text(row.title)
-                            .font(.subheadline)
-                            .lineLimit(1)
-                            .foregroundStyle(row.overdue ? Theme.danger : Theme.text)
+                        DueRowContent(title: row.title, label: row.label, compact: family == .systemSmall)
                     }
                 }
                 if entry.rows.count > capacity {
