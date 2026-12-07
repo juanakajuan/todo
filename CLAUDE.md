@@ -8,7 +8,7 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - **There is no auth on sync.** Tailscale is the access control. Don't add tokens; the user rejected them.
 - **Track open work as GitHub issues.** Label each issue when you create it, with a label from `gh label list`.
 - **Show visible changes in issues and PRs.** When an issue reports, or a PR changes, something a user can see, add screenshots. Use a short video for motion, such as an animation, a swipe or a sheet transition. A PR shows before and after.
-  - iOS: `xcrun simctl io booted screenshot` or `recordVideo`, or save shots from a UI test (`TEST_RUNNER_SHOT_DIR`). Desktop: the `verify` skill.
+  - iOS: the `verify` skill in `ios/.claude/skills/verify/`, `xcrun simctl io booted screenshot` or `recordVideo`, or shots saved from a UI test (`TEST_RUNNER_SHOT_DIR`). Desktop: the `verify` skill in `.claude/skills/verify/`.
   - `gh` can't upload images. Publish the media as a private Artifact page and link it in the issue or PR body.
   - Check every frame first: no server URL, tailnet hostname or device name may show, for example on the Settings screen.
 
@@ -140,6 +140,7 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - `TodoUITests` (scheme `TodoUITests`, run by hand) drives the app against a seeded local server.
 - Pass `TEST_RUNNER_TODO_SERVER_URL` and `TEST_RUNNER_SHOT_DIR`.
 - `TODO_IN_MEMORY=1` starts the app on an empty database.
+- `DriverTests` (`TodoUITests/Driver.swift`) is the engine of `ios/.claude/skills/verify/`: a long-running UI test that executes commands from a file. It skips unless `TEST_RUNNER_DRIVE_DIR` is set.
 - `ThemeTests` needs no server. It samples screenshot pixels to check that sheet rows use `Theme.surface`.
 
 ## Build and deploy

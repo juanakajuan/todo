@@ -96,6 +96,7 @@ $V down
 - **The real clock:** the app uses the real local time. `today`, labels, and notifications depend on the wall clock. Notifications fire only from 09:00 local time.
 - **Timing:** the notifier checks at startup and then every 60 s. Wait for the log line, for example `timeout 90 bash -c 'until grep -q member=Notify target/verify/main/latest/notifications.log; do sleep 2; done'`. Sync runs after each edit and every 30 s, so a change pushed to the server shows in the app within about 30 s.
 - **Missing tools:** `kwin_wayland`, `Xwayland`, `spectacle`, `dbus-monitor`, `sqlite3`, `curl`, `python3`, and `libXtst.so.6` must be installed (all present on the CachyOS PC). `wtype` and `ydotool` do not work: KWin has no virtual-keyboard protocol.
+- **iOS:** the iOS app has its own driver skill at `ios/.claude/skills/verify/` (a throwaway simulator driven through XCUITest).
 - **macOS:** this harness is Linux/KDE only. On the MacBook, use the GPUI tests in `crates/desktop/src/tests.rs` (`cargo test -p desktop`). They drive the real `TodoApp` with simulated keystrokes, but they render nothing.
 
 ## Feature map
