@@ -84,11 +84,13 @@ struct ListsView: View {
             TextField("Name", text: $draft)
             Button("Cancel", role: .cancel) {}
             Button("Create") { store.addList(name: draft) }
+                .disabled(draftIsBlank)
         }
         .alert("Rename List", isPresented: renamingBinding) {
             TextField("Name", text: $draft)
             Button("Cancel", role: .cancel) {}
             Button("Rename") { if let list = renaming { store.rename(list, to: draft) } }
+                .disabled(draftIsBlank)
         }
         .confirmationDialog(
             "Delete “\(pendingDelete?.name ?? "")”?", isPresented: deleteBinding,
@@ -112,6 +114,8 @@ struct ListsView: View {
             }
         }
     }
+
+    private var draftIsBlank: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     private var renamingBinding: Binding<Bool> {
         Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
