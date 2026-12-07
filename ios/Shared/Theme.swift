@@ -11,6 +11,17 @@ enum Theme {
     static let textMuted = Color(hex: 0x6B6B6B)
     static let accent = Color(hex: 0x0A84FF)
     static let danger = Color(hex: 0xFF453A)
+    static let warning = Color(hex: 0xFF9F0A)
+
+    /// A priority flag's colour. Low stays neutral: the accent already means "due today" and
+    /// "done", so a blue flag would read as a date or state signal.
+    static func flag(_ priority: Priority) -> Color {
+        switch priority {
+        case .high: danger
+        case .medium: warning
+        case .low, .none: textMuted
+        }
+    }
 }
 
 extension Color {

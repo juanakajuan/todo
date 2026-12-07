@@ -50,7 +50,7 @@ struct TaskListView: View {
                         }
                         .tint(Theme.danger)
                         Button("Due", systemImage: "calendar") { dueTarget = task }
-                            .tint(.orange)
+                            .tint(Theme.warning)
                     }
             }
         }
@@ -133,7 +133,7 @@ struct TaskRow: View {
             if task.priority != .none {
                 Image(systemName: "flag.fill")
                     .font(.caption)
-                    .foregroundStyle(flagColor(task.priority))
+                    .foregroundStyle(Theme.flag(task.priority))
                     .accessibilityLabel("\(task.priority.rawValue) priority")
             }
         }
@@ -147,14 +147,6 @@ struct TaskRow: View {
         case .overdue: return Theme.danger
         case .today: return Theme.accent
         case .later: return Theme.textMuted
-        }
-    }
-
-    private func flagColor(_ priority: Priority) -> Color {
-        switch priority {
-        case .high: Theme.danger
-        case .medium: .orange
-        default: Theme.accent
         }
     }
 }
