@@ -8,7 +8,7 @@ enum Theme {
     static let surfaceHover = Color(hex: 0x292929)
     static let border = Color(hex: 0x333333)
     static let text = Color(hex: 0xE6E6E6)
-    static let textMuted = Color(hex: 0x6B6B6B)
+    static let textMuted = Color(hex: 0x939393)
     static let accent = Color(hex: 0x0A84FF)
     static let danger = Color(hex: 0xFF453A)
     static let warning = Color(hex: 0xFF9F0A)
