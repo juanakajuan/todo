@@ -142,11 +142,6 @@ struct TaskRow: View {
     }
 
     private func color(_ urgency: Urgency) -> Color {
-        if task.done { return Theme.textMuted }
-        switch urgency {
-        case .overdue: return Theme.danger
-        case .today: return Theme.accent
-        case .later: return Theme.textMuted
-        }
+        task.done ? Theme.textMuted : Theme.due(urgency)
     }
 }

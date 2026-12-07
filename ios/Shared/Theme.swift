@@ -22,6 +22,15 @@ enum Theme {
         case .low, .none: textMuted
         }
     }
+
+    /// A due label's colour, in the app and the widget alike.
+    static func due(_ urgency: Urgency) -> Color {
+        switch urgency {
+        case .overdue: danger
+        case .today: accent
+        case .later: textMuted
+        }
+    }
 }
 
 extension Color {
