@@ -88,7 +88,13 @@ linux() {
   systemctl --user daemon-reload
   systemctl --user enable todo-server >/dev/null 2>&1
   systemctl --user restart todo-server
-  echo "==> Linux: server $(systemctl --user is-active todo-server), health: $(curl -fsS -m 5 http://127.0.0.1:8787/health || echo unreachable)"
+  local health=unreachable
+  for _ in {1..10}; do
+    health=$(curl -fsS -m 2 http://127.0.0.1:8787/health 2>/dev/null) && break
+    health=unreachable
+    sleep 0.5
+  done
+  echo "==> Linux: server $(systemctl --user is-active todo-server), health: $health"
   if pgrep -x todo >/dev/null; then
     echo "Linux: the desktop app is still running the old build. Quit it from the tray and reopen it."
   fi
