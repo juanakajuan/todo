@@ -116,6 +116,7 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
   - `Merge.swift`, which uses the same total order as `todo-core` (UTF-8 byte order for strings, and `nil < some`).
 - `TodoTests/Fixtures/server_snapshot.json` is a real server response.
 - `Models/` has the SwiftData `TaskItem` and `TaskList`, the display rules, and `TodoStore`. In `TodoStore`, every local edit stamps `updated_at`, deletes are tombstones, and `merge` applies a server snapshot.
+- Today is a `ListRef` case, like `.inbox`, and the launch screen: `RootView` starts its `NavigationStack` path at `[.today]`, so Back reaches Lists. It shows `dueNow` (the widget's rule), adds tasks to Inbox due today, and recomputes the day on scene activation and `.NSCalendarDayChanged`.
 - `TodoStore.didChange` runs after any save that changed something, whether a local edit or a sync merge. It reloads the widget timelines and replans reminders.
 - Sheets close one of two ways. Edit Task holds a draft: Cancel and Save, and `interactiveDismissDisabled` blocks a swipe-down while the draft has changes. Due and Settings apply at once: a Due pick applies and closes, and Settings saves the URL whenever the sheet closes, by Done or by swipe-down.
 - The SwiftData store lives in the App Group (`Storage.appContainer`). If the group is unavailable, it falls back to SwiftData's default location.
