@@ -31,7 +31,7 @@ impl Theme {
             surface_hover: rgb(0x292929).into(),
             border: rgb(0x333333).into(),
             text: rgb(0xe6e6e6).into(),
-            text_muted: rgb(0x6b6b6b).into(),
+            text_muted: rgb(0x939393).into(),
             accent: rgb(0x0a84ff).into(),
             danger: rgb(0xff453a).into(),
             warning: rgb(0xff9f0a).into(),
@@ -55,7 +55,40 @@ mod tests {
     use gpui::{Hsla, rgb};
     use std::collections::BTreeMap;
 
-    /// `static let textMuted = Color(hex: 0x6B6B6B)` becomes `("text_muted", 0x6b6b6b)`.
+    /// WCAG 2.x contrast ratio between two opaque colors.
+    fn contrast(a: Hsla, b: Hsla) -> f32 {
+        fn luminance(c: Hsla) -> f32 {
+            let rgb = c.to_rgb();
+            let lin = |v: f32| {
+                if v <= 0.040_45 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * lin(rgb.r) + 0.7152 * lin(rgb.g) + 0.0722 * lin(rgb.b)
+        }
+        let (la, lb) = (luminance(a), luminance(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    #[test]
+    fn text_meets_wcag_aa_on_every_background() {
+        let theme = Theme::dark();
+        let backgrounds = [
+            ("background", theme.background),
+            ("surface", theme.surface),
+            ("surface_hover", theme.surface_hover),
+        ];
+        for (fg_name, fg) in [("text", theme.text), ("text_muted", theme.text_muted)] {
+            for (bg_name, bg) in backgrounds {
+                let ratio = contrast(fg, bg);
+                assert!(ratio >= 4.5, "{fg_name} on {bg_name}: {ratio:.2}:1 < 4.5:1");
+            }
+        }
+    }
+
+    /// `static let textMuted = Color(hex: 0x939393)` becomes `("text_muted", 0x939393)`.
     fn swift_tokens(source: &str) -> BTreeMap<String, u32> {
         source
             .lines()
