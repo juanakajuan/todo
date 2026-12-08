@@ -1,6 +1,6 @@
 use chrono::{NaiveDate, NaiveTime};
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext, px};
-use todo_core::{Due, INBOX, List, ListId, Task};
+use todo_core::{Due, INBOX, List, ListId, Repeat, Schedule, Task};
 use todo_store::Store;
 use uuid::Uuid;
 
@@ -501,6 +501,45 @@ fn the_due_input_starts_with_the_current_time_so_enter_keeps_it(cx: &mut TestApp
     });
     cx.simulate_keystrokes("enter");
     assert_eq!(task(&app, cx, "call"), before);
+}
+
+#[gpui::test]
+fn completing_a_repeating_task_moves_its_due_instead_of_checking_it_off(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["vacuum"]);
+    cx.simulate_keystrokes("j d");
+    cx.simulate_input("every 3 days 9am");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        task(&app, cx, "vacuum").schedule(),
+        Some(Schedule {
+            due: Due::at(date(2026, 12, 5), time(9, 0)),
+            repeat: Some(Repeat::Days(3)),
+        })
+    );
+
+    cx.simulate_keystrokes("space");
+    let vacuum = task(&app, cx, "vacuum");
+    assert!(!vacuum.done);
+    assert_eq!(
+        vacuum.due_at(),
+        Some(Due::at(date(2026, 12, 8), time(9, 0)))
+    );
+
+    cx.simulate_keystrokes("d");
+    app.read_with(cx, |app, cx| match &app.mode {
+        crate::Mode::EditingDue { input, .. } => {
+            assert_eq!(input.read(cx).text(), "every 3 days 2026-12-08 09:00");
+        }
+        _ => unreachable!(),
+    });
+    cx.simulate_keystrokes("secondary-a backspace enter");
+    assert_eq!(task(&app, cx, "vacuum").schedule(), None);
+    cx.simulate_keystrokes("space");
+    assert!(
+        task(&app, cx, "vacuum").done,
+        "without a repeat it checks off"
+    );
 }
 
 #[gpui::test]

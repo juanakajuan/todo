@@ -453,7 +453,18 @@ impl TodoApp {
     }
 
     fn toggle(&mut self, id: TaskId, cx: &mut Context<Self>) {
-        self.edit(id, |t| t.done = !t.done, cx);
+        let today = self.today();
+        self.edit(
+            id,
+            |t| {
+                if t.done {
+                    t.done = false;
+                } else {
+                    t.complete(today);
+                }
+            },
+            cx,
+        );
     }
 
     fn selected_index(&self) -> Option<usize> {
@@ -517,7 +528,7 @@ impl TodoApp {
         let Some(task) = self.tasks.iter().find(|t| t.id == id) else {
             return;
         };
-        let current = task.due_at().map(edit_text).unwrap_or_default();
+        let current = task.schedule().map(edit_text).unwrap_or_default();
         let input = cx.new(|cx| TextInput::new("Due: today, fri 9am, +3, 12/24…", &current, cx));
         let events = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
             InputEvent::Submit => this.submit_due(window, cx),
@@ -597,9 +608,9 @@ impl TodoApp {
                 let due = parse_due(input.read(cx).text(), self.today());
                 if commit
                     && let Ok(due) = due
-                    && self.tasks.iter().any(|t| t.id == id && t.due_at() != due)
+                    && self.tasks.iter().any(|t| t.id == id && t.schedule() != due)
                 {
-                    self.edit(id, |t| t.set_due(due), cx);
+                    self.edit(id, |t| t.set_schedule(due), cx);
                 }
             }
             Mode::RenamingList { id, input, .. } => {
@@ -867,6 +878,15 @@ impl TodoApp {
                                     .text_color(color),
                             )
                             .child(text)
+                            .when(task.repeat.is_some(), |d| {
+                                d.child(
+                                    svg()
+                                        .path(assets::REPEAT)
+                                        .size(px(14.))
+                                        .flex_none()
+                                        .text_color(theme.success),
+                                )
+                            })
                     })))
                     .children(list.map(|list| {
                         let mark = if list == INBOX {

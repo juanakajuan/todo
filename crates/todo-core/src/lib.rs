@@ -1,6 +1,8 @@
 use std::cmp::Ordering;
+use std::fmt;
+use std::str::FromStr;
 
-use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use chrono::{DateTime, Datelike, Days, Months, NaiveDate, NaiveTime, Utc, Weekday, WeekdaySet};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -39,6 +41,8 @@ pub struct Task {
     pub due_time: Option<NaiveTime>,
     pub priority: Priority,
     pub done: bool,
+    #[serde(default)]
+    pub repeat: Option<Repeat>,
     /// Last-write-wins sync compares this; deletions are tombstones so they sync too.
     pub updated_at: DateTime<Utc>,
     pub deleted: bool,
@@ -55,6 +59,7 @@ impl Task {
             due_time: None,
             priority: Priority::None,
             done: false,
+            repeat: None,
             updated_at: Utc::now(),
             deleted: false,
         }
@@ -67,10 +72,35 @@ impl Task {
         })
     }
 
-    /// Sets both `due` and `due_time`, so a time never outlives its date.
+    /// Sets both `due` and `due_time`, so a time never outlives its date. Clearing the date
+    /// clears the repeat too.
     pub fn set_due(&mut self, due: Option<Due>) {
         self.due = due.map(|d| d.date);
         self.due_time = due.and_then(|d| d.time);
+        if due.is_none() {
+            self.repeat = None;
+        }
+    }
+
+    pub fn schedule(&self) -> Option<Schedule> {
+        self.due_at().map(|due| Schedule {
+            due,
+            repeat: self.repeat,
+        })
+    }
+
+    pub fn set_schedule(&mut self, schedule: Option<Schedule>) {
+        self.set_due(schedule.map(|s| s.due));
+        self.repeat = schedule.and_then(|s| s.repeat);
+    }
+
+    /// Checks the task off. A repeating task stays undone and moves its due date to the next
+    /// occurrence after both `today` and its old date, keeping its time of day.
+    pub fn complete(&mut self, today: NaiveDate) {
+        match (self.repeat, self.due) {
+            (Some(repeat), Some(due)) => self.due = Some(repeat.next_after(due.max(today))),
+            _ => self.done = true,
+        }
     }
 
     /// Keeps whichever version was written last. Equal timestamps fall back to a
@@ -94,7 +124,137 @@ impl Task {
             self.due,
             self.list_id,
             self.due_time,
+            self.repeat.map(|r| r.to_string()),
         )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Schedule {
+    pub due: Due,
+    pub repeat: Option<Repeat>,
+}
+
+/// How a task repeats. On the wire it is one string (`days:2`, `weekly:mon,thu`,
+/// `monthly:31`), which is also what the merge tiebreak compares, so Swift can match it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum Repeat {
+    Days(u16),
+    Weekly(WeekdaySet),
+    Monthly(u8),
+}
+
+impl Repeat {
+    pub fn next_after(self, date: NaiveDate) -> NaiveDate {
+        match self {
+            Repeat::Days(n) => date + Days::new(n.into()),
+            Repeat::Weekly(days) => (1..=7)
+                .map(|n| date + Days::new(n))
+                .find(|d| days.contains(d.weekday()))
+                .unwrap_or(date + Days::new(7)),
+            Repeat::Monthly(day) => {
+                let first = date - Days::new((date.day() - 1).into());
+                let this_month = clamped_day_in_month(first, day);
+                if this_month > date {
+                    this_month
+                } else {
+                    clamped_day_in_month(first + Months::new(1), day)
+                }
+            }
+        }
+    }
+
+    pub fn first_on_or_after(self, date: NaiveDate) -> NaiveDate {
+        match (self, date.pred_opt()) {
+            (Repeat::Days(_), _) | (_, None) => date,
+            (_, Some(before)) => self.next_after(before),
+        }
+    }
+}
+
+fn clamped_day_in_month(first: NaiveDate, day: u8) -> NaiveDate {
+    (1..=u32::from(day))
+        .rev()
+        .find_map(|d| first.with_day(d))
+        .unwrap_or(first)
+}
+
+const WEEKDAYS: [(Weekday, &str); 7] = [
+    (Weekday::Mon, "mon"),
+    (Weekday::Tue, "tue"),
+    (Weekday::Wed, "wed"),
+    (Weekday::Thu, "thu"),
+    (Weekday::Fri, "fri"),
+    (Weekday::Sat, "sat"),
+    (Weekday::Sun, "sun"),
+];
+
+impl fmt::Display for Repeat {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Repeat::Days(n) => write!(f, "days:{n}"),
+            Repeat::Weekly(days) => {
+                let names: Vec<&str> = WEEKDAYS
+                    .iter()
+                    .filter(|(d, _)| days.contains(*d))
+                    .map(|(_, name)| *name)
+                    .collect();
+                write!(f, "weekly:{}", names.join(","))
+            }
+            Repeat::Monthly(day) => write!(f, "monthly:{day}"),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct BadRepeat(String);
+
+impl fmt::Display for BadRepeat {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "bad repeat {:?}", self.0)
+    }
+}
+
+impl std::error::Error for BadRepeat {}
+
+impl FromStr for Repeat {
+    type Err = BadRepeat;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let bad = || BadRepeat(s.to_owned());
+        let parsed = match s.split_once(':').ok_or_else(bad)? {
+            ("days", n) => n.parse().ok().filter(|n| *n >= 1).map(Repeat::Days),
+            ("monthly", d) => d
+                .parse()
+                .ok()
+                .filter(|d| (1..=31).contains(d))
+                .map(Repeat::Monthly),
+            ("weekly", names) => {
+                let mut days = WeekdaySet::EMPTY;
+                for name in names.split(',') {
+                    let (day, _) = WEEKDAYS.iter().find(|(_, n)| *n == name).ok_or_else(bad)?;
+                    days.insert(*day);
+                }
+                Some(Repeat::Weekly(days))
+            }
+            _ => None,
+        };
+        parsed.filter(|r| r.to_string() == s).ok_or_else(bad)
+    }
+}
+
+impl TryFrom<String> for Repeat {
+    type Error = BadRepeat;
+
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        s.parse()
+    }
+}
+
+impl From<Repeat> for String {
+    fn from(r: Repeat) -> Self {
+        r.to_string()
     }
 }
 
@@ -268,6 +428,165 @@ mod tests {
                 Due::at(day(6), time(8)),
                 Due::on(day(6)),
             ]
+        );
+    }
+
+    fn day(m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, m, d).unwrap()
+    }
+
+    fn weekly(days: &[Weekday]) -> Repeat {
+        let mut set = WeekdaySet::EMPTY;
+        for d in days {
+            set.insert(*d);
+        }
+        Repeat::Weekly(set)
+    }
+
+    #[test]
+    fn repeat_wire_strings_round_trip_and_reject_non_canonical_forms() {
+        for (repeat, text) in [
+            (Repeat::Days(1), "days:1"),
+            (Repeat::Days(14), "days:14"),
+            (weekly(&[Weekday::Thu, Weekday::Mon]), "weekly:mon,thu"),
+            (weekly(&[Weekday::Sun]), "weekly:sun"),
+            (Repeat::Monthly(31), "monthly:31"),
+        ] {
+            assert_eq!(repeat.to_string(), text);
+            assert_eq!(text.parse(), Ok(repeat));
+        }
+        for bad in [
+            "",
+            "days",
+            "days:0",
+            "days:01",
+            "days:-1",
+            "weekly:",
+            "weekly:thu,mon",
+            "weekly:mon,mon",
+            "weekly:Mon",
+            "monthly:0",
+            "monthly:32",
+            "yearly:1",
+        ] {
+            assert!(bad.parse::<Repeat>().is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn next_occurrence_is_strictly_after_the_date() {
+        assert_eq!(day(12, 5).weekday(), Weekday::Sat);
+        assert_eq!(Repeat::Days(1).next_after(day(12, 5)), day(12, 6));
+        assert_eq!(
+            Repeat::Days(3).next_after(day(12, 30)),
+            NaiveDate::from_ymd_opt(2027, 1, 2).unwrap()
+        );
+        let mon_thu = weekly(&[Weekday::Mon, Weekday::Thu]);
+        assert_eq!(mon_thu.next_after(day(12, 5)), day(12, 7));
+        assert_eq!(mon_thu.next_after(day(12, 7)), day(12, 10));
+        assert_eq!(weekly(&[Weekday::Sat]).next_after(day(12, 5)), day(12, 12));
+        assert_eq!(Repeat::Monthly(15).next_after(day(12, 5)), day(12, 15));
+        assert_eq!(
+            Repeat::Monthly(15).next_after(day(12, 15)),
+            NaiveDate::from_ymd_opt(2027, 1, 15).unwrap()
+        );
+        assert_eq!(Repeat::Monthly(31).next_after(day(1, 31)), day(2, 28));
+        assert_eq!(Repeat::Monthly(31).next_after(day(2, 28)), day(3, 31));
+        assert_eq!(Repeat::Monthly(30).next_after(day(4, 30)), day(5, 30));
+    }
+
+    #[test]
+    fn first_occurrence_may_be_the_date_itself() {
+        assert_eq!(Repeat::Days(2).first_on_or_after(day(12, 5)), day(12, 5));
+        assert_eq!(
+            weekly(&[Weekday::Sat]).first_on_or_after(day(12, 5)),
+            day(12, 5)
+        );
+        assert_eq!(
+            weekly(&[Weekday::Mon]).first_on_or_after(day(12, 5)),
+            day(12, 7)
+        );
+        assert_eq!(Repeat::Monthly(5).first_on_or_after(day(12, 5)), day(12, 5));
+        assert_eq!(
+            Repeat::Monthly(4).first_on_or_after(day(12, 5)),
+            NaiveDate::from_ymd_opt(2027, 1, 4).unwrap()
+        );
+    }
+
+    #[test]
+    fn completing_a_repeating_task_moves_it_after_today_and_after_its_old_date() {
+        let mut t = Task::new(INBOX, "vacuum");
+        t.set_schedule(Some(Schedule {
+            due: Due::at(day(12, 1), NaiveTime::from_hms_opt(9, 0, 0).unwrap()),
+            repeat: Some(Repeat::Days(2)),
+        }));
+        t.complete(day(12, 5));
+        assert!(!t.done);
+        assert_eq!(t.due, Some(day(12, 7)), "overdue: counts from today");
+        assert_eq!(
+            t.due_time,
+            NaiveTime::from_hms_opt(9, 0, 0),
+            "keeps its time"
+        );
+        t.complete(day(12, 5));
+        assert_eq!(t.due, Some(day(12, 9)), "early: counts from the old date");
+
+        let mut once = Task::new(INBOX, "milk");
+        once.set_due(Some(Due::on(day(12, 5))));
+        once.complete(day(12, 5));
+        assert!(once.done);
+        assert_eq!(once.due, Some(day(12, 5)));
+    }
+
+    #[test]
+    fn clearing_the_due_date_clears_the_repeat() {
+        let mut t = Task::new(INBOX, "vacuum");
+        let schedule = Schedule {
+            due: Due::on(day(12, 5)),
+            repeat: Some(Repeat::Days(1)),
+        };
+        t.set_schedule(Some(schedule));
+        assert_eq!(t.schedule(), Some(schedule));
+        t.set_due(None);
+        assert_eq!(t.repeat, None);
+    }
+
+    #[test]
+    fn repeat_defaults_to_none_and_serializes_as_one_string() {
+        let mut t = Task::new(INBOX, "vacuum");
+        let mut json = serde_json::to_value(&t).unwrap();
+        json.as_object_mut().unwrap().remove("repeat");
+        let old: Task = serde_json::from_value(json).unwrap();
+        assert_eq!(old.repeat, None);
+
+        t.set_schedule(Some(Schedule {
+            due: Due::on(day(12, 5)),
+            repeat: Some(weekly(&[Weekday::Mon, Weekday::Fri])),
+        }));
+        let json = serde_json::to_value(&t).unwrap();
+        assert_eq!(json["repeat"], "weekly:mon,fri");
+        assert_eq!(serde_json::from_value::<Task>(json).unwrap(), t);
+
+        let mut bad = serde_json::to_value(&t).unwrap();
+        bad["repeat"] = "weekly:".into();
+        assert!(serde_json::from_value::<Task>(bad).is_err());
+    }
+
+    #[test]
+    fn merge_is_commutative_when_only_the_repeat_differs() {
+        let mut a = Task::new(INBOX, "a");
+        a.set_due(Some(Due::on(day(12, 5))));
+        let mut b = a.clone();
+        b.repeat = Some(Repeat::Days(2));
+        let mut c = a.clone();
+        c.repeat = Some(Repeat::Monthly(5));
+        for (x, y) in [(&a, &b), (&a, &c), (&b, &c)] {
+            assert_eq!(x.clone().merge(y.clone()), y.clone().merge(x.clone()));
+        }
+        assert_eq!(
+            b.merge(c.clone()),
+            c,
+            "\"monthly:5\" > \"days:2\" by UTF-8 bytes"
         );
     }
 
