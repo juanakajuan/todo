@@ -29,7 +29,7 @@ $V up            # local-only
 $V up --sync     # plus a scratch sync server
 ```
 
-The first build takes a while. `up` prints the driver's `launched 4` line (4 is "running in foreground") and `ready: run 'main' on simulator ...; evidence in <dir>`. The app starts on the **Lists** screen with only `Inbox`, and the status pill at the bottom reads `Local only` (or `Synced just now` with `--sync`).
+The first build takes a while. `up` prints the driver's `launched 4` line (4 is "running in foreground") and `ready: run 'main' on simulator ...; evidence in <dir>`. The app starts on the **Today** screen (pushed over Lists); `nav:BackButton` reaches the **Lists** screen, which has `Today` and `Inbox`, and the status pill at the bottom reads `Local only` (or `Synced just now` with `--sync`).
 
 After you add or move Swift files, run `xcodegen` in `ios/` before `up`. `up` warns when `project.yml` is newer than the project file.
 

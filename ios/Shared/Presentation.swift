@@ -7,9 +7,9 @@ func home(of listID: UUID, liveLists: Set<UUID>) -> UUID {
     liveLists.contains(listID) ? listID : WireID.inbox.uuid
 }
 
-/// The list a task row names, or nil when the view is already that list. Only cross-list views
-/// (Today, #22) show a task whose home differs from the list being viewed.
-func listLabel(home: UUID, viewing: UUID) -> UUID? {
+/// The list a task row names, or nil when the view is already that list. `viewing` is nil for a
+/// view that gathers every list (Today), which names each row's list.
+func listLabel(home: UUID, viewing: UUID?) -> UUID? {
     home == viewing ? nil : home
 }
 

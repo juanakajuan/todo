@@ -24,4 +24,9 @@ import Testing
         #expect(listLabel(home: homeID, viewing: work) == inbox)
         #expect(listLabel(home: homeID, viewing: inbox) == nil)
     }
+
+    @Test func todayNamesEveryList() {
+        #expect(listLabel(home: inbox, viewing: nil) == inbox)
+        #expect(listLabel(home: work, viewing: nil) == work)
+    }
 }

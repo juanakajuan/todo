@@ -28,7 +28,7 @@ $V up            # local-only
 $V up --sync     # plus a scratch sync server
 ```
 
-`up` builds `desktop` and `server` (`cargo build -p desktop -p server`), then waits until the app window is mapped on the nested X display. It prints `ready: run 'main' ... evidence in <dir>`. The app starts on an empty database: Inbox, no lists, "No tasks", with the add input not focused (browsing mode).
+`up` builds `desktop` and `server` (`cargo build -p desktop -p server`), then waits until the app window is mapped on the nested X display. It prints `ready: run 'main' ... evidence in <dir>`. The app starts on an empty database: the Today view, no lists, "No tasks", with the add input not focused (browsing mode).
 
 Side-by-side runs: set `TODO_VERIFY_RUN=<name>` on every command. Each run has its own KWin socket, X display, D-Bus, database, and server port. `up` refuses to start a second instance of a run that is already up. Use that instance, or `down` it first.
 
@@ -58,7 +58,7 @@ On Linux, `secondary` in a binding is `ctrl`. Two contexts matter:
 
 Browsing keys do nothing while an input has focus. Send `esc` before them.
 
-Fixed click targets (screen pixels, from the 900x700 nested screen): the add input is at (540, 169). Task row N (0-based) is at y = 221 + 52·N, with its checkbox at x = 326. Sidebar entry N is at (200, 112 + 38·N). The new-list input is at (200, 613). These move if the window size or the layout in `render_*` changes: check them against a fresh `shot` first.
+Fixed click targets (screen pixels, from the 900x700 nested screen): the add input is at (540, 169). Task row N (0-based) is at y = 221 + 52·N, with its checkbox at x = 326. Sidebar entry N is at (200, 112 + 38·N): Today is N = 0, Inbox N = 1. The new-list input is at (200, 613). These move if the window size or the layout in `render_*` changes: check them against a fresh `shot` first.
 
 ### Observe state
 

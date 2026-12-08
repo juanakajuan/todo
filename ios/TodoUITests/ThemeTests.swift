@@ -10,6 +10,7 @@ final class ThemeTests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["TODO_IN_MEMORY"] = "1"
         app.launch()
+        app.showLists()
 
         app.staticTexts["Inbox"].tap()
         let quickAdd = app.textFields["quickAdd"]
