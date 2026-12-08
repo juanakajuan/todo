@@ -37,20 +37,19 @@ struct TaskListView: View {
             ForEach(tasks) { task in
                 TaskRow(task: task, today: today, onToggle: { toggle(task) }, onEdit: { editing = task })
                     .listRowBackground(Theme.surface)
+                    .contextMenu {
+                        doneButton(task)
+                        dueButton(task)
+                        Button("Edit", systemImage: "square.and.pencil") { editing = task }
+                        Divider()
+                        deleteButton(task)
+                    }
                     .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                        Button(
-                            task.done ? "Undo" : "Done",
-                            systemImage: task.done ? "arrow.uturn.backward" : "checkmark"
-                        ) { toggle(task) }
-                        .tint(Theme.accent)
+                        doneButton(task).tint(Theme.accent)
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        Button("Delete", systemImage: "trash", role: .destructive) {
-                            store.delete(task)
-                        }
-                        .tint(Theme.danger)
-                        Button("Due", systemImage: "calendar") { dueTarget = task }
-                            .tint(Theme.warning)
+                        deleteButton(task).tint(Theme.danger)
+                        dueButton(task).tint(Theme.warning)
                     }
             }
         }
@@ -94,6 +93,22 @@ struct TaskListView: View {
         draft = ""
         // Return dismisses the keyboard by default; keep it up for the next task.
         quickAddFocused = true
+    }
+
+    // Swipe and long-press offer the same actions, so either gesture finds them all.
+    private func doneButton(_ task: TaskItem) -> some View {
+        Button(
+            task.done ? "Undo" : "Done",
+            systemImage: task.done ? "arrow.uturn.backward" : "checkmark"
+        ) { toggle(task) }
+    }
+
+    private func dueButton(_ task: TaskItem) -> some View {
+        Button("Due", systemImage: "calendar") { dueTarget = task }
+    }
+
+    private func deleteButton(_ task: TaskItem) -> some View {
+        Button("Delete", systemImage: "trash", role: .destructive) { store.delete(task) }
     }
 
     private func toggle(_ task: TaskItem) {
