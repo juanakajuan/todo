@@ -7,12 +7,12 @@ mod tray;
 
 use std::sync::{Arc, Mutex};
 
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{Datelike, NaiveDate, NaiveDateTime};
 use due::{DueError, Urgency, edit_text, label, parse_due};
 use gpui::{
     Action, App, Application, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable, Global,
-    KeyBinding, Pixels, ScrollHandle, Subscription, Window, WindowBounds, WindowOptions, actions,
-    div, prelude::*, px, size,
+    Hsla, KeyBinding, Pixels, ScrollHandle, Subscription, Window, WindowBounds, WindowOptions,
+    actions, div, prelude::*, px, size,
 };
 use hub::{Hub, HubEvent, load};
 use input::{InputEvent, TextInput};
@@ -93,6 +93,16 @@ enum Mode {
     },
 }
 
+/// What the task pane shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum View {
+    /// Live, undone tasks due today or earlier, from every list. Like Inbox, it is never
+    /// stored, renamed or deleted.
+    Today,
+    /// One list, Inbox included.
+    List(ListId),
+}
+
 struct TodoApp {
     hub: Entity<Hub>,
     store: Arc<Mutex<Store>>,
@@ -100,7 +110,7 @@ struct TodoApp {
     live: Vec<Task>,
     /// Live lists sorted by name. Inbox is not one of them.
     lists: Vec<List>,
-    current: ListId,
+    current: View,
     /// The tasks shown for `current`.
     tasks: Vec<Task>,
     mode: Mode,
@@ -123,10 +133,13 @@ fn home(list_id: ListId, lists: &[List]) -> ListId {
     }
 }
 
-fn shown(live: &[Task], lists: &[List], current: ListId) -> Vec<Task> {
+fn shown(live: &[Task], lists: &[List], view: View, today: NaiveDate) -> Vec<Task> {
     let mut tasks: Vec<Task> = live
         .iter()
-        .filter(|t| home(t.list_id, lists) == current)
+        .filter(|t| match view {
+            View::Today => notify::is_due(t, today),
+            View::List(id) => home(t.list_id, lists) == id,
+        })
         .cloned()
         .collect();
     tasks.sort_by(|a, b| {
@@ -147,14 +160,12 @@ impl TodoApp {
             (hub.store.clone(), hub.now)
         };
         let snapshot = load(&store.lock().unwrap());
-        cx.subscribe(&hub, |this, _, event, cx| match event {
-            HubEvent::Synced => {
+        cx.subscribe(&hub, |this, _, event, cx| {
+            if matches!(event, HubEvent::Synced | HubEvent::Tick) {
                 let snapshot = load(&this.store.lock().unwrap());
                 this.refresh(snapshot);
                 cx.notify();
             }
-            HubEvent::Tick => cx.notify(),
-            HubEvent::ShowRequested => {}
         })
         .detach();
         let add_input = cx.new(|cx| TextInput::new("Add a task", "", cx));
@@ -218,7 +229,7 @@ impl TodoApp {
             store,
             live: Vec::new(),
             lists: Vec::new(),
-            current: INBOX,
+            current: View::Today,
             tasks: Vec::new(),
             mode: Mode::Browsing,
             focus_handle,
@@ -233,18 +244,20 @@ impl TodoApp {
         app
     }
 
-    /// Replaces the view with a snapshot of the store. A current list that no longer
-    /// exists (deleted here or on another device) falls back to Inbox.
+    /// Replaces the view with a snapshot of the store, as of today. A current list that no
+    /// longer exists (deleted here or on another device) falls back to Inbox.
     fn refresh(&mut self, snapshot: Snapshot) {
         self.live = snapshot.tasks.into_iter().filter(|t| !t.deleted).collect();
         self.lists = snapshot.lists.into_iter().filter(|l| !l.deleted).collect();
         self.lists
             .sort_by(|a, b| (&a.name, a.id).cmp(&(&b.name, b.id)));
-        if home(self.current, &self.lists) != self.current {
-            self.current = INBOX;
+        if let View::List(id) = self.current
+            && home(id, &self.lists) != id
+        {
+            self.current = View::List(INBOX);
             self.selected = None;
         }
-        self.tasks = shown(&self.live, &self.lists, self.current);
+        self.tasks = shown(&self.live, &self.lists, self.current, self.today());
     }
 
     /// The one path every local edit takes: stamp, persist, refresh the view, sync.
@@ -299,7 +312,14 @@ impl TodoApp {
             return;
         }
         self.add_input.update(cx, input::TextInput::clear);
-        let task = Task::new(self.current, title);
+        let task = match self.current {
+            View::Today => {
+                let mut task = Task::new(INBOX, title);
+                task.due = Some(self.today());
+                task
+            }
+            View::List(id) => Task::new(id, title),
+        };
         self.selected = Some(task.id);
         self.save(task, cx);
         if let Some(ix) = self.selected_index() {
@@ -307,27 +327,33 @@ impl TodoApp {
         }
     }
 
-    fn list_name(&self, id: ListId) -> &str {
-        self.lists
-            .iter()
-            .find(|l| l.id == id)
-            .map_or("Inbox", |l| &l.name)
+    fn title(&self, view: View) -> &str {
+        match view {
+            View::Today => "Today",
+            View::List(id) => self
+                .lists
+                .iter()
+                .find(|l| l.id == id)
+                .map_or("Inbox", |l| &l.name),
+        }
     }
 
-    /// Inbox first, then the live lists by name. The order `secondary-1`..`9` index into.
-    fn sidebar(&self) -> Vec<(ListId, String)> {
-        std::iter::once((INBOX, "Inbox".to_owned()))
-            .chain(self.lists.iter().map(|l| (l.id, l.name.clone())))
+    /// Today, Inbox, then the live lists by name. The order `secondary-1`..`9` index into.
+    fn sidebar(&self) -> Vec<(View, String)> {
+        [View::Today, View::List(INBOX)]
+            .into_iter()
+            .chain(self.lists.iter().map(|l| View::List(l.id)))
+            .map(|view| (view, self.title(view).to_owned()))
             .collect()
     }
 
-    fn switch_to(&mut self, id: ListId, cx: &mut Context<Self>) {
-        if self.current == id {
+    fn switch_to(&mut self, view: View, cx: &mut Context<Self>) {
+        if self.current == view {
             return;
         }
-        self.current = id;
+        self.current = view;
         self.selected = None;
-        self.tasks = shown(&self.live, &self.lists, id);
+        self.tasks = shown(&self.live, &self.lists, view, self.today());
         cx.notify();
     }
 
@@ -359,11 +385,13 @@ impl TodoApp {
         let list = List::new(name);
         let id = list.id;
         self.save_all(Vec::new(), vec![list], cx);
-        self.switch_to(id, cx);
+        self.switch_to(View::List(id), cx);
     }
 
     fn rename_list(&mut self, _: &RenameList, window: &mut Window, cx: &mut Context<Self>) {
-        self.start_rename(self.current, window, cx);
+        if let View::List(id) = self.current {
+            self.start_rename(id, window, cx);
+        }
     }
 
     fn start_rename(&mut self, id: ListId, window: &mut Window, cx: &mut Context<Self>) {
@@ -394,7 +422,10 @@ impl TodoApp {
     }
 
     fn delete_list(&mut self, _: &DeleteList, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(mut list) = self.lists.iter().find(|l| l.id == self.current).cloned() else {
+        let View::List(id) = self.current else {
+            return;
+        };
+        let Some(mut list) = self.lists.iter().find(|l| l.id == id).cloned() else {
             return;
         };
         list.deleted = true;
@@ -645,8 +676,8 @@ impl TodoApp {
                             .overflow_y_scroll()
                             .track_scroll(&self.sidebar_scroll)
                             .children(self.sidebar().into_iter().enumerate().map(
-                                |(ix, (id, name))| {
-                                    let current = id == self.current;
+                                |(ix, (view, name))| {
+                                    let current = view == self.current;
                                     div()
                                         .id(("list", ix))
                                         .px_2()
@@ -659,18 +690,28 @@ impl TodoApp {
                                         .cursor_pointer()
                                         .on_click(cx.listener(
                                             move |this, event: &ClickEvent, window, cx| {
-                                                this.switch_to(id, cx);
-                                                if event.click_count() >= 2 {
+                                                this.switch_to(view, cx);
+                                                if let View::List(id) = view
+                                                    && event.click_count() >= 2
+                                                {
                                                     this.start_rename(id, window, cx);
                                                 }
                                             },
                                         ))
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .when(view == View::Today, |d| {
+                                            d.child(self.today_icon(px(16.), theme))
+                                        })
                                         .child(match &self.mode {
                                             Mode::RenamingList {
                                                 id: renaming,
                                                 input,
                                                 ..
-                                            } if *renaming == id => div().child(input.clone()),
+                                            } if View::List(*renaming) == view => {
+                                                div().flex_1().child(input.clone())
+                                            }
                                             _ => div().child(name),
                                         })
                                 },
@@ -705,12 +746,7 @@ impl TodoApp {
             .flex_col()
             .gap_2()
             .p_4()
-            .child(
-                div()
-                    .text_xl()
-                    .pb_2()
-                    .child(self.list_name(self.current).to_owned()),
-            )
+            .child(self.render_header(theme))
             .child(
                 div()
                     .px_3()
@@ -751,6 +787,50 @@ impl TodoApp {
                     )
                     .children(task_bar),
             )
+    }
+
+    /// The view's title. Today adds its icon and a muted count of its tasks.
+    fn render_header(&self, theme: &Theme) -> gpui::Div {
+        let title = div().text_xl().child(self.title(self.current).to_owned());
+        match self.current {
+            View::List(_) => div().pb_2().child(title),
+            View::Today => {
+                let n = self.tasks.len();
+                div()
+                    .pb_2()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(self.today_icon(px(24.), theme))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(theme.text_muted)
+                            .child(format!("✓ {n} {}", if n == 1 { "task" } else { "tasks" })),
+                    )
+            }
+        }
+    }
+
+    /// Today's calendar icon: in `danger` while a task is overdue, else in the accent.
+    fn today_icon(&self, size: Pixels, theme: &Theme) -> gpui::Div {
+        let now = (self.now)();
+        let today = now.date();
+        let overdue = self.live.iter().any(|t| {
+            notify::is_due(t, today) && t.due_at().is_some_and(|due| due::is_overdue(due, now))
+        });
+        calendar_icon(
+            today.day(),
+            size,
+            if overdue { theme.danger } else { theme.accent },
+        )
     }
 
     fn render_task(
@@ -838,6 +918,32 @@ impl TodoApp {
                 })),
             })
     }
+}
+
+/// A calendar page with `day` on it: a solid header strip over the number.
+fn calendar_icon(day: u32, size: Pixels, color: Hsla) -> gpui::Div {
+    div()
+        .flex_none()
+        .size(size)
+        .flex()
+        .flex_col()
+        .rounded(size * 0.18)
+        .border_1()
+        .border_color(color)
+        .overflow_hidden()
+        .child(div().h(size * 0.22).bg(color))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(size * 0.5)
+                .line_height(size * 0.5)
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(color)
+                .child(day.to_string()),
+        )
 }
 
 /// `TODO_SERVER_URL`, else the first line of `<config dir>/todo/server-url`, so an app

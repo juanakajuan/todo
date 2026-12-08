@@ -26,10 +26,11 @@ const TRAY_POLL: Duration = Duration::from_millis(150);
 pub enum HubEvent {
     /// A sync changed the store. An open view reloads from it.
     Synced,
+    /// The notification tick (every `NOTIFY_INTERVAL`). An open view recomputes what is
+    /// due, so Today rolls over at midnight and a timed task turns overdue on time.
+    Tick,
     /// The tray asked for the window.
     ShowRequested,
-    /// The clock moved on. An open view redraws, so a timed task turns overdue on time.
-    Tick,
 }
 
 pub struct Hub {

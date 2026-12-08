@@ -52,7 +52,8 @@ impl Notice {
     }
 }
 
-fn is_due(task: &Task, today: NaiveDate) -> bool {
+/// Live, undone and due today or earlier: the tray count, the notifications and the Today view.
+pub fn is_due(task: &Task, today: NaiveDate) -> bool {
     !task.done && !task.deleted && task.due.is_some_and(|due| due <= today)
 }
 

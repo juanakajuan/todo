@@ -12,7 +12,7 @@ The user adds tasks to Inbox or a list with the quick-add field at the bottom, m
 
 ## How to get to it (user POV)
 
-On the Lists screen, tap `Inbox` (or a list). The quick-add field reads "New task".
+On the Lists screen (Back from Today), tap `Inbox` (or a list). The quick-add field reads "New task".
 
 ## Driving it with verify-ios.sh
 

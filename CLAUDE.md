@@ -60,13 +60,14 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 
 **Structure**
 - `hub.rs` (`Hub`, a GPUI entity) owns the store, the sync loop, the notification loop and the tray, so all of them keep running after the window closes.
-- `TodoApp` is only the view. It is built from the hub's `Arc<Mutex<Store>>`, reloads on `HubEvent::Synced`, and calls `Hub::edited` after each save.
+- `TodoApp` is only the view. It is built from the hub's `Arc<Mutex<Store>>`, reloads on `HubEvent::Synced` and `HubEvent::Tick`, and calls `Hub::edited` after each save.
 - The window title is `Todo` and the app id is `todo`, which matches `packaging/arch/todo.desktop`. Both are set after the window is created, because GPUI's Wayland backend ignores them in `WindowOptions`.
 - `input.rs` is the text input, ported from GPUI's example.
 - The task list and the sidebar's lists each scroll in an `overflow_y_scroll` container with a `ScrollHandle` (`task_scroll`, `sidebar_scroll`). Keyboard selection, adding a task and `Space` call `scroll_to_item`, so the selected task stays in view. GPUI's `div` draws no scrollbar, so `scrollbar` overlays a thumb whose geometry comes from the pure `thumb` function.
 
-**Lists**
-- The sidebar shows Inbox, then the live lists by name. `TodoApp::current` decides where new tasks go.
+**Lists and Today**
+- The sidebar shows Today, Inbox, then the live lists by name. `TodoApp::current` is a `View` (`Today` or `List(ListId)`) and decides where new tasks go.
+- Today is virtual, like `INBOX`, and the launch view. It shows live, undone tasks due today or earlier from every list (`notify::is_due`, the same rule as the tray count). A task added there goes to Inbox, due today. Its calendar icon shows the day number, in `danger` while a task is overdue. The view reloads on `HubEvent::Tick` (the 60s notify tick), so it rolls over at midnight.
 - A live task whose list is missing shows in Inbox.
 - `Mode::AddingList` and `Mode::RenamingList` drive the sidebar inputs.
 
@@ -92,7 +93,7 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 
 **Keys**
 - Keys are GPUI actions. `Browsing` bindings fire only in browsing mode.
-- `secondary-1` to `9` select the Nth sidebar entry. `secondary-shift-n` focuses the new-list input. `secondary-r` (or a double-click) renames the current list. `secondary-shift-backspace` deletes the list and its tasks.
+- `secondary-1` to `9` select the Nth sidebar entry (1 is Today, 2 is Inbox). `secondary-shift-n` focuses the new-list input. `secondary-r` (or a double-click) renames the current list. `secondary-shift-backspace` deletes the list and its tasks.
 
 **Tests**
 - `src/tests.rs` drives the real app with simulated keystrokes.
@@ -117,6 +118,7 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
   - `Merge.swift`, which uses the same total order as `todo-core` (UTF-8 byte order for strings, and `nil < some`).
 - `TodoTests/Fixtures/server_snapshot.json` is a real server response.
 - `Models/` has the SwiftData `TaskItem` and `TaskList`, the display rules, and `TodoStore`. In `TodoStore`, every local edit stamps `updated_at`, deletes are tombstones, and `merge` applies a server snapshot.
+- Today is a `ListRef` case, like `.inbox`, and the launch screen: `RootView` starts its `NavigationStack` path at `[.today]`, so Back reaches Lists. It shows `dueNow` (the widget's rule), adds tasks to Inbox due today, and recomputes the day on scene activation and `.NSCalendarDayChanged`.
 - `TodoStore.didChange` runs after any save that changed something, whether a local edit or a sync merge. It reloads the widget timelines and replans reminders.
 - Sheets close one of two ways. Edit Task holds a draft: Cancel and Save, and `interactiveDismissDisabled` blocks a swipe-down while the draft has changes. Due and Settings apply at once: a Due day pick applies and closes, the time applies and stays open (Done closes), and Settings saves the URL whenever the sheet closes, by Done or by swipe-down.
 - The SwiftData store lives in the App Group (`Storage.appContainer`). If the group is unavailable, it falls back to SwiftData's default location.

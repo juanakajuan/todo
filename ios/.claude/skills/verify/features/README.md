@@ -4,7 +4,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 
 ## Baseline preconditions
 
-- Start with `$V up` (or `$V up --sync` for the sync feature). The app opens on a fresh simulator and an empty store: the Lists screen with only `Inbox`, and a status pill reading `Local only` (or `Synced just now`).
+- Start with `$V up` (or `$V up --sync` for the sync feature). The app opens on a fresh simulator and an empty store: the Today screen (tap `nav:BackButton` for Lists, which shows `Today` and `Inbox`), and a status pill reading `Local only` (or `Synced just now`).
 - Run `$V doctor` and require every line to be `ok`.
 - Never drive a simulator that this run did not create. Never point the app at the real server.
 
