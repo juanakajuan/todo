@@ -28,7 +28,7 @@ $V up            # local-only
 $V up --sync     # plus a scratch sync server
 ```
 
-`up` builds `desktop` and `server` (`cargo build -p desktop -p server`), then waits until the app window is mapped on the nested X display. It prints `ready: run 'main' ... evidence in <dir>`. The app starts on an empty database: the Today view, no lists, "No tasks", with the add input not focused (browsing mode).
+`up` builds `desktop` and `server` (`cargo build -p desktop -p server`), then waits until the app window is mapped on the nested X display. It prints `ready: run 'main' ... evidence in <dir>`. The app starts on an empty database: the Today view, no lists, and only the "Add task" row under the heading, closed (browsing mode).
 
 Wide layouts: set `TODO_VERIFY_WIDTH` and `TODO_VERIFY_HEIGHT` on `up` (default 900x700) to size the nested screen, then `$V key super+Prior` maximizes the window to fill it. The fixed click targets below assume the default size.
 

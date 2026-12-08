@@ -894,3 +894,80 @@ fn keyboard_selection_scrolls_a_centered_column(cx: &mut TestAppContext) {
         assert_in_view(&app, cx, ix);
     }
 }
+
+fn adding(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> bool {
+    app.read_with(cx, |app, _| matches!(app.mode, crate::Mode::Adding))
+}
+
+fn click_add_row(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    let row = bounds(cx, "add-task");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+}
+
+#[gpui::test]
+fn the_add_task_row_follows_the_last_task(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["a", "b"]);
+    cx.run_until_parked();
+    let (handle, n) = app.read_with(cx, |app, _| (app.task_scroll.clone(), app.tasks.len()));
+    let last = handle.bounds_for_item(n - 1).expect("last task laid out");
+    let add = handle
+        .bounds_for_item(n)
+        .expect("the Add task row is the next child");
+    assert!(add.top() >= last.bottom());
+    assert!(bounds(cx, "add-task").top() >= last.bottom());
+    assert!(!adding(&app, cx), "the row starts closed");
+}
+
+#[gpui::test]
+fn clicking_the_add_task_row_opens_the_input_in_place(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    click_add_row(cx);
+    assert!(adding(&app, cx));
+    cx.simulate_input("one");
+    cx.simulate_keystrokes("enter");
+    assert!(
+        adding(&app, cx),
+        "Enter keeps the input open for the next task"
+    );
+    cx.simulate_input("two");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(titles(&app, cx), ["one", "two"]);
+    cx.simulate_keystrokes("escape");
+    assert!(!adding(&app, cx), "Escape closes it");
+    cx.simulate_keystrokes("k");
+    assert_eq!(
+        selected_title(&app, cx).as_deref(),
+        Some("one"),
+        "back to browsing"
+    );
+}
+
+#[gpui::test]
+fn clicking_the_add_task_row_in_today_adds_a_task_due_today(cx: &mut TestAppContext) {
+    let (app, cx) = start(cx);
+    click_add_row(cx);
+    cx.simulate_input("call mom");
+    cx.simulate_keystrokes("enter");
+    let added = task(&app, cx, "call mom");
+    assert_eq!(added.list_id, INBOX);
+    assert_eq!(added.due, Some(date(2026, 12, 5)));
+}
+
+#[gpui::test]
+fn the_add_shortcut_scrolls_to_the_add_task_row(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed_many(&app, cx, 40);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("secondary-n");
+    cx.run_until_parked();
+    assert!(adding(&app, cx));
+    let handle = app.read_with(cx, |app, _| app.task_scroll.clone());
+    let view = handle.bounds();
+    let row = handle
+        .bounds_for_item(40)
+        .expect("the Add task row was laid out");
+    let bottom = row.bottom() + handle.offset().y;
+    assert!(bottom <= view.bottom() && row.top() + handle.offset().y >= view.top());
+}

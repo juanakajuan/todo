@@ -5,10 +5,12 @@ use gpui::{AssetSource, Result, SharedString};
 /// Icon paths, as `svg().path(..)` takes them.
 pub const CALENDAR: &str = "icons/calendar.svg";
 pub const INBOX: &str = "icons/inbox.svg";
+pub const PLUS: &str = "icons/plus.svg";
 
-const FILES: [(&str, &[u8]); 2] = [
+const FILES: [(&str, &[u8]); 3] = [
     (CALENDAR, include_bytes!("../assets/icons/calendar.svg")),
     (INBOX, include_bytes!("../assets/icons/inbox.svg")),
+    (PLUS, include_bytes!("../assets/icons/plus.svg")),
 ];
 
 /// The icons compiled into the binary. GPUI's `svg()` loads through this.
