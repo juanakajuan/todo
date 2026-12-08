@@ -41,9 +41,11 @@ struct RootView: View {
     @Environment(TodoStore.self) private var store
     @Environment(SyncService.self) private var sync
     @Environment(\.scenePhase) private var scenePhase
+    /// The app opens on Today, pushed over the lists screen so Back still reaches the lists.
+    @State private var path: [ListRef] = [.today]
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ListsView()
         }
         .preferredColorScheme(.dark)

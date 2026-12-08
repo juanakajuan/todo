@@ -10,6 +10,7 @@ final class DueDateTests: XCTestCase {
         app = XCUIApplication()
         app.launchEnvironment["TODO_IN_MEMORY"] = "1"
         app.launch()
+        app.showLists()
         addUIInterruptionMonitor(withDescription: "Notifications") { alert in
             let allow = alert.buttons["Allow"]
             guard allow.exists else { return false }
