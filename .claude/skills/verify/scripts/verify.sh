@@ -72,7 +72,7 @@ EOF
   mkdir -p "$DATA/config"
   printf '[Xwayland]\nXwaylandEisNoPrompt=true\n' >"$DATA/config/kwinrc"
   XDG_CONFIG_HOME=$DATA/config setsid dbus-run-session -- kwin_wayland --virtual --xwayland --no-lockscreen \
-    --socket "wl-todo-verify-$RUN" --width 900 --height 700 \
+    --socket "wl-todo-verify-$RUN" --width "${TODO_VERIFY_WIDTH:-900}" --height "${TODO_VERIFY_HEIGHT:-700}" \
     --exit-with-session "$DATA/session.sh" >"$DATA/kwin.log" 2>&1 &
   echo "KWIN_PID=$!" >>"$STATE"
 

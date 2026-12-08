@@ -745,34 +745,44 @@ impl TodoApp {
             )
     }
 
+    /// The header, the add input and the rows share one centered `column`. The scroll area
+    /// spans the whole pane, so the wheel works in the margins and the scrollbar sits at the
+    /// pane's right edge.
     fn render_tasks(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let task_bar = scrollbar(&self.task_scroll, px(-12.), theme);
+        let task_bar = scrollbar(&self.task_scroll, px(4.), theme);
         let now = (self.now)();
         div()
             .flex_1()
+            .min_w_0()
             .h_full()
             .flex()
             .flex_col()
             .gap_2()
-            .p_4()
-            .child(self.render_header(theme))
+            .py_4()
+            .child(column("header").child(self.render_header(theme)))
             .child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .bg(theme.surface)
-                    .border_1()
-                    .border_color(if matches!(self.mode, Mode::Adding) {
-                        theme.accent
-                    } else {
-                        theme.border
-                    })
-                    .child(self.add_input.clone()),
+                column("add").child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .rounded_md()
+                        .bg(theme.surface)
+                        .border_1()
+                        .border_color(if matches!(self.mode, Mode::Adding) {
+                            theme.accent
+                        } else {
+                            theme.border
+                        })
+                        .child(self.add_input.clone()),
+                ),
             )
             .when(self.tasks.is_empty(), |d| {
-                d.child(div().text_color(theme.text_muted).child("No tasks"))
+                d.child(
+                    column("empty")
+                        .text_color(theme.text_muted)
+                        .child("No tasks"),
+                )
             })
             .child(
                 div()
@@ -782,17 +792,16 @@ impl TodoApp {
                     .child(
                         div()
                             .id("tasks")
+                            .debug_selector(|| "tasks".into())
                             .size_full()
                             .flex()
                             .flex_col()
                             .overflow_y_scroll()
                             .track_scroll(&self.task_scroll)
-                            .children(
-                                self.tasks
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(ix, task)| self.render_task(ix, task, now, cx)),
-                            ),
+                            // One child per task: `scroll_to_item` indexes these.
+                            .children(self.tasks.iter().enumerate().map(|(ix, task)| {
+                                column("row").child(self.render_task(ix, task, now, cx))
+                            })),
                     )
                     .children(task_bar),
             )
@@ -1061,8 +1070,22 @@ struct AppHub(Entity<Hub>);
 
 impl Global for AppHub {}
 
-/// A thin scrollbar thumb at the right edge of a container tracked by `handle`. A negative
-/// `right` puts it in the parent's padding, clear of the content. GPUI's
+/// The widest the task column grows, gutters included. A narrower pane gets a full-width column.
+const COLUMN_MAX_WIDTH: f32 = 832.;
+
+/// One horizontal band of the task column: centered in the pane, at most `COLUMN_MAX_WIDTH`
+/// wide, with a gutter on each side. `name` tags it for layout tests.
+fn column(name: &'static str) -> gpui::Div {
+    div()
+        .debug_selector(|| name.into())
+        .w_full()
+        .max_w(px(COLUMN_MAX_WIDTH))
+        .mx_auto()
+        .px_4()
+}
+
+/// A thin scrollbar thumb at the right edge of a container tracked by `handle`, inset by
+/// `right`. A negative `right` puts it in the parent's padding, clear of the content. GPUI's
 /// `div` draws none. It reads the handle's last layout; GPUI re-renders the view on each
 /// scroll, so the thumb follows. `None` when the content fits.
 fn scrollbar(handle: &ScrollHandle, right: Pixels, theme: &Theme) -> Option<gpui::Div> {
