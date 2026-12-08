@@ -42,6 +42,7 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - `merge_in` applies the record's `merge` per row, in one transaction, and is idempotent.
 - `snapshot()` and `merge_snapshot()` cover both tables in one transaction.
 - `mark_notified` records the local-only `notified` table, which is not part of `Snapshot`.
+- `setting` and `set_setting` read and write the local-only `settings` table (key, value), also not part of `Snapshot`.
 
 ### `crates/server`
 
@@ -66,6 +67,11 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - The window title is `Todo` and the app id is `todo`, which matches `packaging/arch/todo.desktop`. Both are set after the window is created, because GPUI's Wayland backend ignores them in `WindowOptions`.
 - `input.rs` is the text input, ported from GPUI's example.
 - The task list and the sidebar's lists each scroll in an `overflow_y_scroll` container with a `ScrollHandle` (`task_scroll`, `sidebar_scroll`). Keyboard selection, adding a task and `Space` call `scroll_to_item`, so the selected task stays in view. GPUI's `div` draws no scrollbar, so `scrollbar` overlays a thumb whose geometry comes from the pure `thumb` function.
+
+**Toolbar**
+- A bar across the top of the window: the sidebar toggle (`secondary-\`), then back (`secondary-[`) and forward (`secondary-]`). A button with nothing to go to is dim and does nothing.
+- The hidden state is the store setting `sidebar_hidden`, so it survives a relaunch and stays on this device.
+- `TodoApp::history` (`history.rs`) records the views shown, per window and unsynced. `switch_to` records a visit; back and forward use `show`, which does not. `refresh` drops lists that no longer exist from the history.
 
 **Lists and Today**
 - The sidebar shows Today, Inbox, then the live lists by name. `TodoApp::current` is a `View` (`Today` or `List(ListId)`) and decides where new tasks go.

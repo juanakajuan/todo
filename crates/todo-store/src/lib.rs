@@ -68,9 +68,31 @@ impl Store {
                 task_id TEXT NOT NULL,
                 due TEXT NOT NULL,
                 PRIMARY KEY (task_id, due)
+            );
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
             );",
         )?;
         Ok(Self { conn })
+    }
+
+    /// A device-local preference, such as a hidden sidebar. Not part of `Snapshot`.
+    pub fn setting(&self, key: &str) -> rusqlite::Result<Option<String>> {
+        self.conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
+                row.get(0)
+            })
+            .optional()
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
     }
 
     /// True only the first time a (task, due) pair is marked, so each pair notifies once.
@@ -338,6 +360,23 @@ mod tests {
         );
         let store = Store::open(&path).unwrap();
         assert!(!store.mark_notified(task, day).unwrap());
+        assert_eq!(store.snapshot().unwrap(), Snapshot::default());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn settings_survive_reopening_and_stay_out_of_the_snapshot() {
+        let dir = std::env::temp_dir().join(format!("todo-settings-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("db.sqlite");
+        {
+            let store = Store::open(&path).unwrap();
+            assert_eq!(store.setting("k").unwrap(), None);
+            store.set_setting("k", "1").unwrap();
+            store.set_setting("k", "2").unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.setting("k").unwrap().as_deref(), Some("2"));
         assert_eq!(store.snapshot().unwrap(), Snapshot::default());
         std::fs::remove_dir_all(dir).unwrap();
     }

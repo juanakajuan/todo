@@ -1,5 +1,6 @@
 mod assets;
 mod due;
+mod history;
 mod hub;
 mod input;
 mod notify;
@@ -15,6 +16,7 @@ use gpui::{
     Hsla, KeyBinding, Pixels, ScrollHandle, Subscription, Window, WindowBounds, WindowOptions,
     actions, div, prelude::*, px, size, svg,
 };
+use history::History;
 use hub::{Hub, HubEvent, load};
 use input::{InputEvent, TextInput};
 use theme::{ActiveTheme, Theme};
@@ -34,7 +36,10 @@ actions!(
         DeleteSelected,
         NewList,
         RenameList,
-        DeleteList
+        DeleteList,
+        ToggleSidebar,
+        GoBack,
+        GoForward
     ]
 );
 
@@ -64,6 +69,9 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-backspace", DeleteSelected, browsing),
         KeyBinding::new("secondary-r", RenameList, browsing),
         KeyBinding::new("secondary-shift-backspace", DeleteList, browsing),
+        KeyBinding::new("secondary-\\", ToggleSidebar, browsing),
+        KeyBinding::new("secondary-[", GoBack, browsing),
+        KeyBinding::new("secondary-]", GoForward, browsing),
     ]);
     cx.bind_keys(
         (0..9)
@@ -112,6 +120,11 @@ struct TodoApp {
     /// Live lists sorted by name. Inbox is not one of them.
     lists: Vec<List>,
     current: View,
+    /// The views shown before and after `current`, for back and forward.
+    history: History<View>,
+    /// Hidden with the toolbar's toggle. Kept in the store's local settings, so it
+    /// survives a relaunch.
+    sidebar_hidden: bool,
     /// The tasks shown for `current`.
     tasks: Vec<Task>,
     mode: Mode,
@@ -169,7 +182,14 @@ impl TodoApp {
             let hub = hub.read(cx);
             (hub.store.clone(), hub.now)
         };
-        let snapshot = load(&store.lock().unwrap());
+        let (snapshot, sidebar_hidden) = {
+            let store = store.lock().unwrap();
+            let hidden = store.setting(SIDEBAR_HIDDEN).unwrap_or_else(|e| {
+                eprintln!("read setting: {e}");
+                None
+            });
+            (load(&store), hidden.as_deref() == Some("1"))
+        };
         cx.subscribe(&hub, |this, _, event, cx| {
             if matches!(event, HubEvent::Synced | HubEvent::Tick) {
                 let snapshot = load(&this.store.lock().unwrap());
@@ -240,6 +260,8 @@ impl TodoApp {
             live: Vec::new(),
             lists: Vec::new(),
             current: View::Today,
+            history: History::new(),
+            sidebar_hidden,
             tasks: Vec::new(),
             mode: Mode::Browsing,
             focus_handle,
@@ -255,7 +277,8 @@ impl TodoApp {
     }
 
     /// Replaces the view with a snapshot of the store, as of today. A current list that no
-    /// longer exists (deleted here or on another device) falls back to Inbox.
+    /// longer exists (deleted here or on another device) falls back to Inbox, and leaves
+    /// the history.
     fn refresh(&mut self, snapshot: Snapshot) {
         self.live = snapshot.tasks.into_iter().filter(|t| !t.deleted).collect();
         self.lists = snapshot.lists.into_iter().filter(|l| !l.deleted).collect();
@@ -267,6 +290,11 @@ impl TodoApp {
             self.current = View::List(INBOX);
             self.selected = None;
         }
+        let lists = &self.lists;
+        self.history.retain(self.current, |view| match view {
+            View::Today => true,
+            View::List(id) => home(id, lists) == id,
+        });
         self.tasks = shown(&self.live, &self.lists, self.current, self.today());
     }
 
@@ -357,10 +385,16 @@ impl TodoApp {
             .collect()
     }
 
+    /// Shows `view` and records the move, so back returns here.
     fn switch_to(&mut self, view: View, cx: &mut Context<Self>) {
         if self.current == view {
             return;
         }
+        self.history.visit(self.current);
+        self.show(view, cx);
+    }
+
+    fn show(&mut self, view: View, cx: &mut Context<Self>) {
         self.current = view;
         self.selected = None;
         self.tasks = shown(&self.live, &self.lists, view, self.today());
@@ -371,6 +405,37 @@ impl TodoApp {
         if let Some((id, _)) = self.sidebar().get(action.0) {
             self.switch_to(*id, cx);
         }
+    }
+
+    fn go_back(&mut self, _: &GoBack, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.history.back(self.current) {
+            self.show(view, cx);
+        }
+    }
+
+    fn go_forward(&mut self, _: &GoForward, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.history.forward(self.current) {
+            self.show(view, cx);
+        }
+    }
+
+    fn toggle_sidebar(&mut self, _: &ToggleSidebar, window: &mut Window, cx: &mut Context<Self>) {
+        // The sidebar's inputs go with it: end a rename or a new list first.
+        self.finish_edit(true, window, cx);
+        if matches!(self.mode, Mode::AddingList) {
+            self.leave_new_list(window, cx);
+        }
+        self.sidebar_hidden = !self.sidebar_hidden;
+        let value = if self.sidebar_hidden { "1" } else { "0" };
+        if let Err(e) = self
+            .store
+            .lock()
+            .unwrap()
+            .set_setting(SIDEBAR_HIDDEN, value)
+        {
+            eprintln!("save setting: {e}");
+        }
+        cx.notify();
     }
 
     fn new_list(&mut self, _: &NewList, window: &mut Window, cx: &mut Context<Self>) {
@@ -660,16 +725,83 @@ impl Render for TodoApp {
             .on_action(cx.listener(Self::new_list))
             .on_action(cx.listener(Self::rename_list))
             .on_action(cx.listener(Self::delete_list))
+            .on_action(cx.listener(Self::toggle_sidebar))
+            .on_action(cx.listener(Self::go_back))
+            .on_action(cx.listener(Self::go_forward))
             .size_full()
             .flex()
+            .flex_col()
             .bg(theme.background)
             .text_color(theme.text)
-            .child(self.render_sidebar(cx))
-            .child(self.render_tasks(cx))
+            .child(self.render_toolbar(cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .when(!self.sidebar_hidden, |d| d.child(self.render_sidebar(cx)))
+                    .child(self.render_tasks(cx)),
+            )
     }
 }
 
 impl TodoApp {
+    /// The sidebar toggle, then back and forward, which dim when there is nothing to go to.
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let button =
+            |id: &'static str, icon: &'static str, enabled: bool, action: Box<dyn Action>| {
+                let color = if enabled {
+                    theme.text_muted
+                } else {
+                    theme.text_muted.opacity(0.35)
+                };
+                div()
+                    .id(id)
+                    .debug_selector(move || id.into())
+                    .size(px(28.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_md()
+                    .when(enabled, |d| {
+                        d.cursor_pointer()
+                            .hover(|s| s.bg(theme.surface_hover))
+                            .on_click(move |_, window, cx| {
+                                window.dispatch_action(action.boxed_clone(), cx);
+                            })
+                    })
+                    .child(svg().path(icon).size(px(16.)).text_color(color))
+            };
+        div()
+            .flex_none()
+            .h(px(40.))
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_1()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(button(
+                "toggle-sidebar",
+                assets::SIDEBAR,
+                true,
+                Box::new(ToggleSidebar),
+            ))
+            .child(button(
+                "back",
+                assets::BACK,
+                self.history.can_go_back(),
+                Box::new(GoBack),
+            ))
+            .child(button(
+                "forward",
+                assets::FORWARD,
+                self.history.can_go_forward(),
+                Box::new(GoForward),
+            ))
+    }
+
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         div()
@@ -1085,6 +1217,9 @@ fn local_db_path() -> std::path::PathBuf {
     std::fs::create_dir_all(&dir).expect("create data dir");
     dir.join("todo.sqlite")
 }
+
+/// The `Store::setting` key for a hidden sidebar, `"1"` when hidden.
+const SIDEBAR_HIDDEN: &str = "sidebar_hidden";
 
 struct AppHub(Entity<Hub>);
 
