@@ -1,9 +1,9 @@
 use std::path::Path;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Serialize, de::DeserializeOwned};
-use todo_core::{List, Snapshot, Task, TaskId};
+use todo_core::{Due, List, Snapshot, Task, TaskId};
 
 /// A synced row type. Every record lives in its own `(id, updated_at, body)` table.
 pub trait Record: Serialize + DeserializeOwned {
@@ -73,11 +73,16 @@ impl Store {
         Ok(Self { conn })
     }
 
-    /// True only the first time a (task, due date) pair is marked, so each pair notifies once.
-    pub fn mark_notified(&self, task: TaskId, due: NaiveDate) -> rusqlite::Result<bool> {
+    /// True only the first time a (task, due) pair is marked, so each pair notifies once.
+    /// A date-only due keeps the plain date key that rows written before due times use.
+    pub fn mark_notified(&self, task: TaskId, due: Due) -> rusqlite::Result<bool> {
+        let key = match due.time {
+            None => due.date.to_string(),
+            Some(time) => format!("{} {}", due.date, time.format("%H:%M")),
+        };
         let inserted = self.conn.execute(
             "INSERT OR IGNORE INTO notified (task_id, due) VALUES (?1, ?2)",
-            params![task.0.to_string(), due.to_string()],
+            params![task.0.to_string(), key],
         )?;
         Ok(inserted == 1)
     }
@@ -164,6 +169,7 @@ fn to_json<T: Record>(record: &T) -> rusqlite::Result<String> {
 mod tests {
     use super::*;
     use chrono::Duration;
+    use chrono::NaiveDate;
     use todo_core::ListId;
     use uuid::Uuid;
 
@@ -293,11 +299,28 @@ mod tests {
     fn mark_notified_is_true_once_per_task_and_due_date() {
         let store = Store::open_in_memory().unwrap();
         let task = base().id;
-        let day = NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
+        let date = NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
+        let day = Due::on(date);
         assert!(store.mark_notified(task, day).unwrap());
         assert!(!store.mark_notified(task, day).unwrap());
-        assert!(store.mark_notified(task, day.succ_opt().unwrap()).unwrap());
+        assert!(
+            store
+                .mark_notified(task, Due::on(date.succ_opt().unwrap()))
+                .unwrap()
+        );
         assert!(store.mark_notified(base().id, day).unwrap());
+    }
+
+    #[test]
+    fn a_new_due_time_rearms_the_notification() {
+        let store = Store::open_in_memory().unwrap();
+        let task = base().id;
+        let date = NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
+        let at = |h| Due::at(date, chrono::NaiveTime::from_hms_opt(h, 0, 0).unwrap());
+        assert!(store.mark_notified(task, Due::on(date)).unwrap());
+        assert!(store.mark_notified(task, at(13)).unwrap());
+        assert!(!store.mark_notified(task, at(13)).unwrap());
+        assert!(store.mark_notified(task, at(14)).unwrap());
     }
 
     #[test]
@@ -306,7 +329,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("db.sqlite");
         let task = base().id;
-        let day = NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
+        let day = Due::on(NaiveDate::from_ymd_opt(2026, 12, 5).unwrap());
         assert!(
             Store::open(&path)
                 .unwrap()

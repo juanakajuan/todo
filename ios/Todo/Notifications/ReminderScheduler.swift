@@ -50,7 +50,7 @@ final class ReminderScheduler {
         let names = Dictionary(
             uniqueKeysWithValues: lists.filter { !$0.deleted }.map { ($0.id, $0.name) })
         return tasks.compactMap { task in
-            guard !task.deleted, !task.done, let due = task.due else { return nil }
+            guard !task.deleted, !task.done, let due = task.dueAt else { return nil }
             return DueTask(
                 id: task.id, title: task.title,
                 listName: names[task.listID] ?? "Inbox", due: due)

@@ -69,7 +69,9 @@ struct ListsView: View {
     var body: some View {
         let counts = openCounts
         let dueCount = dueNow(allTasks, today: today).count
-        let overdue = allTasks.contains { !$0.deleted && !$0.done && ($0.due.map { $0 < today } ?? false) }
+        // A timed task counts once its time passes, as on its row.
+        let now = Date()
+        let overdue = allTasks.contains { !$0.deleted && !$0.done && ($0.dueAt?.isOverdue(at: now) ?? false) }
         List {
             Section {
                 NavigationLink(value: ListRef.today) {

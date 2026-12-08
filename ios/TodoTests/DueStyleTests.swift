@@ -19,7 +19,7 @@ import Testing
             taskItem("Pay rent", due: CalendarDay(year: 2026, month: 12, day: 3)),
         ]
         let labels = dueNow(tasks, today: today).map {
-            ($0.title, dueLabel(for: $0.due!, today: today).urgency)
+            ($0.title, dueLabel(for: $0.dueAt!, now: today.date()!).urgency)
         }
         #expect(labels.map(\.0) == ["Pay rent", "Call the dentist"])
         #expect(labels.map(\.1) == [.overdue, .today])

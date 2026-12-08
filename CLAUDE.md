@@ -31,6 +31,7 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - `Task`, `List`, `TaskId`, `ListId`, `Priority` and `Snapshot`, the sync payload `{tasks, lists}`.
 - Each type's `merge` is commutative: equal timestamps break ties on a total order (`tiebreak_key`).
 - `INBOX` is a built-in virtual list. It is never stored as a `List`, never renamed and never deleted.
+- A task's due is two wire fields: `due` (a date) and `due_time` (an optional `NaiveTime`, `#[serde(default)]` so older rows parse). Read and write them together through `Task::due_at` and `Task::set_due`, which use `Due`. `Due` sorts by date, then timed before untimed, then time.
 
 ### `crates/todo-store`
 
@@ -71,15 +72,15 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - `Mode::AddingList` and `Mode::RenamingList` drive the sidebar inputs.
 
 **Due dates**
-- A due date is a date only. `d` on the selected task opens an inline input.
-- `due.rs` parses `today`, `tmr`, weekdays, `+3`, `2w`, `12/24` and `2026-12-24`. An empty entry clears the date. An invalid entry stays open, with the error shown in `danger`.
-- Each row shows a label at the right: overdue in `danger`, today in the accent, later dates muted.
-- Tasks sort by (done, undated last, due, title). `TodoApp::now` is the injectable clock.
+- A due is a date with an optional time of day. `d` on the selected task opens an inline input.
+- `due.rs` parses `today`, `tmr`, weekdays, `+3`, `2w`, `12/24` and `2026-12-24`, each with an optional time after it (`1pm`, `9:30 am`, `13:00`). A time alone means today. An empty entry clears the date. An invalid entry stays open, with the error shown in `danger`.
+- Each row shows a label at the right: overdue in `danger`, today in the accent, later dates muted. A timed task shows `1 PM` today and `Tue 1 PM` later, and is overdue once its time passes. The hub emits `HubEvent::Tick` every 60s, so the view redraws when that happens.
+- Tasks sort by (done, undated last, due, title), with `Due`'s order inside a day. `TodoApp::now` is the injectable clock.
 
 **Notifications** (`notify.rs`, using `notify-rust`)
-- A live, undone task due today or earlier is announced once local time reaches 09:00 (`NOTIFY_HOUR`). The app checks at startup and every 60s.
+- A live, undone, date-only task due today or earlier is announced once local time reaches 09:00 (`NOTIFY_HOUR`). A timed task is announced at its time. The app checks at startup and every 60s.
 - With 1 to 3 pending there is one notification per task; with more, one summary.
-- Each (task id, due date) pair notifies once per device, so changing the due date re-arms it.
+- Each (task id, due) pair notifies once per device, so changing the due date or time re-arms it.
 
 **Tray** (`tray.rs`)
 - macOS uses `tray-icon`, with a template icon and the due count as the status item title.
@@ -113,12 +114,13 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - `Wire/` has:
   - the Codable DTOs `WireTask`, `WireList` and `Snapshot`;
   - an exact-integer nanosecond `Timestamp`;
+  - `ClockTime` (`HH:MM:SS`, like chrono's `NaiveTime`) and `Due`, a `CalendarDay` with an optional `ClockTime`. `TaskItem.dueAt` reads and writes both stored fields together;
   - `Merge.swift`, which uses the same total order as `todo-core` (UTF-8 byte order for strings, and `nil < some`).
 - `TodoTests/Fixtures/server_snapshot.json` is a real server response.
 - `Models/` has the SwiftData `TaskItem` and `TaskList`, the display rules, and `TodoStore`. In `TodoStore`, every local edit stamps `updated_at`, deletes are tombstones, and `merge` applies a server snapshot.
 - Today is a `ListRef` case, like `.inbox`, and the launch screen: `RootView` starts its `NavigationStack` path at `[.today]`, so Back reaches Lists. It shows `dueNow` (the widget's rule), adds tasks to Inbox due today, and recomputes the day on scene activation and `.NSCalendarDayChanged`.
 - `TodoStore.didChange` runs after any save that changed something, whether a local edit or a sync merge. It reloads the widget timelines and replans reminders.
-- Sheets close one of two ways. Edit Task holds a draft: Cancel and Save, and `interactiveDismissDisabled` blocks a swipe-down while the draft has changes. Due and Settings apply at once: a Due pick applies and closes, and Settings saves the URL whenever the sheet closes, by Done or by swipe-down.
+- Sheets close one of two ways. Edit Task holds a draft: Cancel and Save, and `interactiveDismissDisabled` blocks a swipe-down while the draft has changes. Due and Settings apply at once: a Due day pick applies and closes, the time applies and stays open (Done closes), and Settings saves the URL whenever the sheet closes, by Done or by swipe-down.
 - The SwiftData store lives in the App Group (`Storage.appContainer`). If the group is unavailable, it falls back to SwiftData's default location.
 
 **Sync** (`Sync/SyncService`)
@@ -130,13 +132,13 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 
 **Widget** (`TodoWidget/`)
 - Small and medium sizes. It shows tasks due today and overdue, in display order.
-- It has a timeline entry for each midnight.
+- It has a timeline entry for each midnight, and one a minute after each timed task due today, so the task turns overdue.
 - Each row is a `Button(intent: CompleteTaskIntent)`. The intent runs in the widget extension, writes the shared store through `Storage.widgetContainer`, and marks the task done with `TaskItem.complete`. That uses `TaskItem.setDone(_:at:)`, the same as `TodoStore.setDone`, so `updated_at` is stamped the same way. It also removes the task's pending reminders by `ReminderID.taskPrefix`.
 - The app's `ModelContext` doesn't see writes from another process. So `RootView` calls `TodoStore.reloadFromDisk()`, a context rollback, each time the scene becomes active, before it syncs. Without that, the next sync pushes stale state.
 
 **Reminders** (`Notifications/`)
-- `ReminderPlanner.plan` is a pure function of tasks, now and a ledger of (task id, due date) pairs. It mirrors the desktop `notify.rs` rules.
-- Future due dates become `UNCalendarNotificationTrigger`s at 09:00 with stable ids, so replanning is idempotent. Tasks already due after 09:00 fire at once.
+- `ReminderPlanner.plan` is a pure function of tasks, now and a ledger of (task id, due) pairs. It mirrors the desktop `notify.rs` rules.
+- Future due dates become `UNCalendarNotificationTrigger`s at 09:00, or at the task's time, with stable ids, so replanning is idempotent. Tasks already due fire at once (date-only ones only after 09:00).
 - `ReminderScheduler` applies the plan. It asks for permission the first time a task has a due date.
 
 **UI tests**

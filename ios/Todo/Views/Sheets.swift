@@ -7,14 +7,14 @@ struct EditTaskSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var title: String
     @State private var notes: String
-    @State private var due: CalendarDay?
+    @State private var due: Due?
     @State private var priority: Priority
 
     init(task: TaskItem) {
         self.task = task
         _title = State(initialValue: task.title)
         _notes = State(initialValue: task.notes)
-        _due = State(initialValue: task.due)
+        _due = State(initialValue: task.dueAt)
         _priority = State(initialValue: task.priority)
     }
 
@@ -54,7 +54,7 @@ struct EditTaskSheet: View {
     }
 
     private var hasChanges: Bool {
-        title != task.title || notes != task.notes || due != task.due || priority != task.priority
+        title != task.title || notes != task.notes || due != task.dueAt || priority != task.priority
     }
 
     private func save() {
@@ -73,22 +73,20 @@ struct DueSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                DuePicker(due: Binding(get: { task.due }, set: apply))
+                DuePicker(
+                    due: Binding(get: { task.dueAt }, set: { store.setDue(task, $0) }),
+                    onPickDay: { dismiss() })
             }
             .themedList()
             .navigationTitle("Due")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                // Every pick applies at once, so there is nothing to cancel.
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
                 }
             }
         }
         .presentationDetents([.medium, .large])
-    }
-
-    private func apply(_ day: CalendarDay?) {
-        store.setDue(task, day)
-        dismiss()
     }
 }

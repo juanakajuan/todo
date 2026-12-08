@@ -67,6 +67,7 @@ A query `Q` is `KIND:VALUE`, chained with ` > ` to search inside the previous ma
 | `field:` | a text field by placeholder or id | `field:Name` (the New List and Rename alerts) |
 | `text:` | static text | `text:Buy milk` |
 | `nav:` | navigation bar button | `nav:BackButton` (back to Lists) |
+| `switch:` | the knob of a Toggle, by the Toggle's identifier (tapping the row's label does not flip it) | `switch:dueTimeToggle` |
 | `sb:` | any SpringBoard element by label or id | `sb:Allow`, `sb:Todo` (home icon) |
 | bare | any element whose label is exactly that | `'Mark done'` |
 
@@ -74,7 +75,7 @@ The handles that matter, from `ios/Todo/Views`:
 
 - **Lists screen:** rows `cell:Inbox` and `cell:<list name>`, toolbar `id:settings` and `id:addList`. Long-press a list row for `button:Rename`. `reveal cell:<name> trailing`, then `button:Delete`, then `button:Delete List and Tasks`.
 - **Task list:** `id:quickAdd` (submit with `\n`; the keyboard stays up). Each row's checkbox is `cell:<title> > button:Mark done` (or `Mark not done` once done). Tapping the row text opens the edit sheet (`id:editTitle`, `button:Save`, `button:Cancel`). `reveal cell:<title> trailing` shows `button:Due` and `button:Delete`. `reveal ... leading` shows `button:Done`/`button:Undo`.
-- **Due picker** (the Due sheet, and the Edit sheet below Priority): `button:Today`, `button:Tomorrow`, `button:Next Week`, `button:No Due Date` (only when a date is set), and the calendar `id:dueCalendar`, whose days are buttons like `'button:Monday, December 21'`. In the Due sheet any choice applies and closes the sheet; in the Edit sheet it applies on `Save`.
+- **Due picker** (the Due sheet, and the Edit sheet below Priority): `button:Today`, `button:Tomorrow`, `button:Next Week`, `button:No Due Date` (only when a date is set), and the calendar `id:dueCalendar`, whose days are buttons like `'button:Monday, December 21'`. Once a date is set, the `Time` row (`switch:dueTimeToggle`) turns a time of day on at the next whole hour, and the time picker `id:dueTime` appears. In the Due sheet a day choice applies and closes the sheet, the time applies and leaves it open, and `button:Done` closes it; in the Edit sheet everything applies on `Save`.
 
 A command exits 1 and prints `err` with the reason (`not found after 5.0s: cell:Nope`) when it fails. The driver keeps running.
 

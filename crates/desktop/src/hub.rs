@@ -27,7 +27,7 @@ pub enum HubEvent {
     /// A sync changed the store. An open view reloads from it.
     Synced,
     /// The notification tick (every `NOTIFY_INTERVAL`). An open view recomputes what is
-    /// due, so Today rolls over at midnight.
+    /// due, so Today rolls over at midnight and a timed task turns overdue on time.
     Tick,
     /// The tray asked for the window.
     ShowRequested,
@@ -133,7 +133,7 @@ impl Hub {
         }
     }
 
-    /// Notices for tasks that became notifiable since the last call. Each (task, due date)
+    /// Notices for tasks that became notifiable since the last call. Each (task, due)
     /// pair is recorded as it is returned, so a second call returns nothing for it.
     pub fn due_notices(&self) -> Vec<Notice> {
         let now = (self.now)();

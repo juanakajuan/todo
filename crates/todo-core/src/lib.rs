@@ -1,4 +1,6 @@
-use chrono::{DateTime, NaiveDate, Utc};
+use std::cmp::Ordering;
+
+use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -31,6 +33,10 @@ pub struct Task {
     pub title: String,
     pub notes: String,
     pub due: Option<NaiveDate>,
+    /// Time of day on `due`. Meaningless without `due`; read both through `Task::due_at`.
+    /// Older clients and rows have no such field, so it defaults to `None`.
+    #[serde(default)]
+    pub due_time: Option<NaiveTime>,
     pub priority: Priority,
     pub done: bool,
     /// Last-write-wins sync compares this; deletions are tombstones so they sync too.
@@ -46,11 +52,25 @@ impl Task {
             title: title.into(),
             notes: String::new(),
             due: None,
+            due_time: None,
             priority: Priority::None,
             done: false,
             updated_at: Utc::now(),
             deleted: false,
         }
+    }
+
+    pub fn due_at(&self) -> Option<Due> {
+        self.due.map(|date| Due {
+            date,
+            time: self.due_time,
+        })
+    }
+
+    /// Sets both `due` and `due_time`, so a time never outlives its date.
+    pub fn set_due(&mut self, due: Option<Due>) {
+        self.due = due.map(|d| d.date);
+        self.due_time = due.and_then(|d| d.time);
     }
 
     /// Keeps whichever version was written last. Equal timestamps fall back to a
@@ -73,7 +93,42 @@ impl Task {
             &self.notes,
             self.due,
             self.list_id,
+            self.due_time,
         )
+    }
+}
+
+/// A due date with an optional time of day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Due {
+    pub date: NaiveDate,
+    pub time: Option<NaiveTime>,
+}
+
+impl Due {
+    pub fn on(date: NaiveDate) -> Self {
+        Self { date, time: None }
+    }
+
+    pub fn at(date: NaiveDate, time: NaiveTime) -> Self {
+        Self {
+            date,
+            time: Some(time),
+        }
+    }
+}
+
+/// By date; within a day, timed before untimed, in time order.
+impl Ord for Due {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let key = |d: &Due| (d.date, d.time.is_none(), d.time);
+        key(self).cmp(&key(other))
+    }
+}
+
+impl PartialOrd for Due {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
     }
 }
 
@@ -147,6 +202,73 @@ mod tests {
         let t = Task::new(ListId(Uuid::new_v4()), "milk");
         let back: Task = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
         assert_eq!(t, back);
+    }
+
+    #[test]
+    fn merge_is_commutative_when_only_the_due_time_differs() {
+        let mut a = Task::new(ListId(Uuid::new_v4()), "a");
+        a.due = Some(NaiveDate::from_ymd_opt(2026, 12, 5).unwrap());
+        let mut b = a.clone();
+        b.due_time = NaiveTime::from_hms_opt(13, 0, 0);
+        assert_eq!(a.clone().merge(b.clone()), b.merge(a));
+    }
+
+    #[test]
+    fn due_time_defaults_to_none_and_round_trips() {
+        let t = Task::new(INBOX, "milk");
+        let mut json = serde_json::to_value(&t).unwrap();
+        json.as_object_mut().unwrap().remove("due_time");
+        let old: Task = serde_json::from_value(json).unwrap();
+        assert_eq!(old.due_time, None);
+
+        let mut timed = t.clone();
+        timed.set_due(Some(Due::at(
+            NaiveDate::from_ymd_opt(2026, 12, 5).unwrap(),
+            NaiveTime::from_hms_opt(13, 30, 0).unwrap(),
+        )));
+        let json = serde_json::to_value(&timed).unwrap();
+        assert_eq!(json["due"], "2026-12-05");
+        assert_eq!(json["due_time"], "13:30:00");
+        let back: Task = serde_json::from_value(json).unwrap();
+        assert_eq!(back, timed);
+    }
+
+    #[test]
+    fn clearing_the_due_date_clears_its_time() {
+        let mut t = Task::new(INBOX, "milk");
+        let date = NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
+        t.set_due(Some(Due::at(
+            date,
+            NaiveTime::from_hms_opt(9, 0, 0).unwrap(),
+        )));
+        t.set_due(None);
+        assert_eq!((t.due, t.due_time), (None, None));
+        t.set_due(Some(Due::on(date)));
+        assert_eq!(t.due_at(), Some(Due::on(date)));
+    }
+
+    #[test]
+    fn timed_dues_sort_before_untimed_on_the_same_day() {
+        let day = |d| NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+        let time = |h| NaiveTime::from_hms_opt(h, 0, 0).unwrap();
+        let mut dues = vec![
+            Due::on(day(6)),
+            Due::on(day(5)),
+            Due::at(day(6), time(8)),
+            Due::at(day(5), time(13)),
+            Due::at(day(5), time(9)),
+        ];
+        dues.sort();
+        assert_eq!(
+            dues,
+            [
+                Due::at(day(5), time(9)),
+                Due::at(day(5), time(13)),
+                Due::on(day(5)),
+                Due::at(day(6), time(8)),
+                Due::on(day(6)),
+            ]
+        );
     }
 
     #[test]

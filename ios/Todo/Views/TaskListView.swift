@@ -35,12 +35,34 @@ struct TaskListView: View {
 
     var body: some View {
         let tasks = tasks
+        // Redraws each minute, so a timed task turns overdue when its time passes.
+        TimelineView(.everyMinute) { timeline in
+            list(tasks, now: timeline.date)
+        }
+        .tracksToday($today)
+        .overlay {
+            if tasks.isEmpty {
+                ContentUnavailableView("No Tasks", systemImage: "checklist")
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.large)
+        .refreshable { await sync.sync() }
+        .safeAreaInset(edge: .bottom) { quickAdd }
+        .sheet(item: $editing) { EditTaskSheet(task: $0) }
+        .sheet(item: $dueTarget) { DueSheet(task: $0) }
+        .onChange(of: exists) { _, exists in
+            if !exists { dismiss() }
+        }
+    }
+
+    private func list(_ tasks: [TaskItem], now: Date) -> some View {
         let live = Set(liveLists.map(\.id))
-        List {
+        return List {
             Section {
                 ForEach(tasks) { task in
                     TaskRow(
-                        task: task, today: today,
+                        task: task, now: now,
                         list: badge(for: task, live: live),
                         onToggle: { toggle(task) }, onEdit: { editing = task })
                         .listRowBackground(Theme.surface)
@@ -70,21 +92,6 @@ struct TaskListView: View {
             }
         }
         .themedList()
-        .tracksToday($today)
-        .overlay {
-            if tasks.isEmpty {
-                ContentUnavailableView("No Tasks", systemImage: "checklist")
-            }
-        }
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.large)
-        .refreshable { await sync.sync() }
-        .safeAreaInset(edge: .bottom) { quickAdd }
-        .sheet(item: $editing) { EditTaskSheet(task: $0) }
-        .sheet(item: $dueTarget) { DueSheet(task: $0) }
-        .onChange(of: exists) { _, exists in
-            if !exists { dismiss() }
-        }
     }
 
     /// Inbox and Today are built in and always exist; a list goes away when it is deleted.
@@ -155,12 +162,12 @@ struct TaskListView: View {
 
 struct TaskRow: View {
     let task: TaskItem
-    let today: CalendarDay
+    let now: Date
     var list: ListBadge?
     let onToggle: () -> Void
     let onEdit: () -> Void
 
-    private var due: DueLabel? { task.due.map { dueLabel(for: $0, today: today) } }
+    private var due: DueLabel? { task.dueAt.map { dueLabel(for: $0, now: now) } }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {

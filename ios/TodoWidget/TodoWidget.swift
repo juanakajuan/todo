@@ -35,10 +35,20 @@ struct DueProvider: TimelineProvider {
         let now = Date.now
         let midnight = Calendar.current.nextDate(
             after: now, matching: DateComponents(hour: 0, minute: 0), matchingPolicy: .nextTime)!
-        // The second entry re-evaluates "today" at midnight even if the system reloads late.
-        completion(
-            Timeline(
-                entries: [Self.entry(at: now), Self.entry(at: midnight)], policy: .after(midnight)))
+        // The midnight entry re-evaluates "today" even if the system reloads late; one entry a
+        // minute after each timed task's time turns it overdue.
+        let turns = Self.timedDues(at: now).compactMap { $0.date()?.addingTimeInterval(60) }
+            .filter { $0 > now && $0 < midnight }
+        let dates = [now] + Set(turns).sorted() + [midnight]
+        completion(Timeline(entries: dates.map(Self.entry(at:)), policy: .after(midnight)))
+    }
+
+    /// Today's timed dues among the rows shown now.
+    private static func timedDues(at date: Date) -> [Due] {
+        guard let container = try? Storage.widgetContainer() else { return [] }
+        let tasks = (try? ModelContext(container).fetch(FetchDescriptor<TaskItem>())) ?? []
+        let today = CalendarDay(date)
+        return dueNow(tasks, today: today).compactMap(\.dueAt).filter { $0.time != nil && $0.day == today }
     }
 
     static func entry(at date: Date) -> DueEntry {
@@ -49,7 +59,7 @@ struct DueProvider: TimelineProvider {
         let context = ModelContext(container)
         let tasks = (try? context.fetch(FetchDescriptor<TaskItem>())) ?? []
         let rows = dueNow(tasks, today: today).compactMap { task in
-            task.due.map { DueRow(id: task.id, title: task.title, label: dueLabel(for: $0, today: today)) }
+            task.dueAt.map { DueRow(id: task.id, title: task.title, label: dueLabel(for: $0, now: date)) }
         }
         return DueEntry(date: date, rows: rows)
     }

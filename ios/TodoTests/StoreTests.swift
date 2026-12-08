@@ -112,11 +112,51 @@ func makeStore(now: @escaping () -> Date = Date.init) throws -> TodoStore {
         CalendarDay(year: y, month: m, day: d)
     }
 
-    private func item(_ title: String, due: CalendarDay? = nil, done: Bool = false) -> TaskItem {
+    private func item(
+        _ title: String, due: CalendarDay? = nil, at time: ClockTime? = nil, done: Bool = false
+    ) -> TaskItem {
         TaskItem(
             wire: WireTask(
-                id: WireID(), listID: .inbox, title: title, notes: "", due: due, priority: .none,
-                done: done, updatedAt: Timestamp(nanosSinceEpoch: 0), deleted: false))
+                id: WireID(), listID: .inbox, title: title, notes: "", due: due, dueTime: time,
+                priority: .none, done: done, updatedAt: Timestamp(nanosSinceEpoch: 0), deleted: false))
+    }
+
+    @Test func withinADayTimedTasksComeFirstInTimeOrder() {
+        let tasks = [
+            item("a untimed", due: day(2026, 12, 6)),
+            item("b 1pm", due: day(2026, 12, 6), at: ClockTime(hour: 13, minute: 0)),
+            item("c 9am", due: day(2026, 12, 6), at: ClockTime(hour: 9, minute: 0)),
+            item("d earlier day", due: day(2026, 12, 5)),
+        ]
+        #expect(displayOrder(tasks).map(\.title) == ["d earlier day", "c 9am", "b 1pm", "a untimed"])
+    }
+
+    /// iOS writes a narrow no-break space before AM/PM; the desktop writes a plain one.
+    private func plain(_ label: DueLabel) -> DueLabel {
+        DueLabel(text: label.text.replacingOccurrences(of: "\u{202F}", with: " "), urgency: label.urgency)
+    }
+
+    @Test func timedDueLabelsMatchDesktop() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let en = Locale(identifier: "en_US")
+        let noon = calendar.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 12))!
+        func label(_ due: CalendarDay, _ hour: Int, _ minute: Int = 0, now: Date = noon) -> DueLabel {
+            plain(
+                dueLabel(
+                    for: Due(day: due, time: ClockTime(hour: hour, minute: minute)), now: now,
+                    calendar: calendar, locale: en))
+        }
+        #expect(label(day(2026, 12, 5), 13) == DueLabel(text: "1 PM", urgency: .today))
+        #expect(label(day(2026, 12, 5), 13, 30) == DueLabel(text: "1:30 PM", urgency: .today))
+        #expect(label(day(2026, 12, 6), 9) == DueLabel(text: "Tomorrow 9 AM", urgency: .later))
+        #expect(label(day(2026, 12, 8), 13) == DueLabel(text: "Tue 1 PM", urgency: .later))
+        #expect(label(day(2026, 12, 18), 0) == DueLabel(text: "Dec 18 12 AM", urgency: .later))
+        #expect(label(day(2026, 12, 3), 13) == DueLabel(text: "Overdue · Dec 3 1 PM", urgency: .overdue))
+        // Overdue once the time passes, not at midnight.
+        let at = { (h: Int, m: Int) in calendar.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: h, minute: m))! }
+        #expect(label(day(2026, 12, 5), 13, now: at(13, 0)).urgency == .today)
+        #expect(label(day(2026, 12, 5), 13, now: at(13, 1)) == DueLabel(text: "Overdue · 1 PM", urgency: .overdue))
     }
 
     @Test func sortsLikeDesktop() {
@@ -142,9 +182,10 @@ func makeStore(now: @escaping () -> Date = Date.init) throws -> TodoStore {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         let en = Locale(identifier: "en_US")
-        let today = day(2026, 12, 5)  // a Saturday
+        // A Saturday, late enough that a date-only task due today is still not overdue.
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 23, minute: 59))!
         func label(_ due: CalendarDay) -> DueLabel {
-            dueLabel(for: due, today: today, calendar: calendar, locale: en)
+            dueLabel(for: Due(day: due), now: now, calendar: calendar, locale: en)
         }
         #expect(label(day(2026, 12, 5)) == DueLabel(text: "Today", urgency: .today))
         #expect(label(day(2026, 12, 6)) == DueLabel(text: "Tomorrow", urgency: .later))

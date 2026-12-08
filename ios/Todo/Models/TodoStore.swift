@@ -101,22 +101,23 @@ final class TodoStore {
         commit()
     }
 
-    func setDue(_ task: TaskItem, _ due: CalendarDay?) {
-        task.due = due
+    func setDue(_ task: TaskItem, _ due: Due?) {
+        guard due != task.dueAt else { return }
+        task.dueAt = due
         touch(task)
     }
 
     func update(
-        _ task: TaskItem, title: String, notes: String, due: CalendarDay?, priority: Priority
+        _ task: TaskItem, title: String, notes: String, due: Due?, priority: Priority
     ) {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
-        guard title != task.title || notes != task.notes || due != task.due
+        guard title != task.title || notes != task.notes || due != task.dueAt
             || priority != task.priority
         else { return }
         task.title = title
         task.notes = notes
-        task.due = due
+        task.dueAt = due
         task.priority = priority
         touch(task)
     }

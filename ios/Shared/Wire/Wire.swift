@@ -102,6 +102,93 @@ struct CalendarDay: Hashable, Comparable, Codable, Sendable {
     }
 }
 
+/// A time of day without a time zone, `HH:MM:SS` on the wire, as chrono writes a `NaiveTime`.
+struct ClockTime: Hashable, Comparable, Codable, Sendable {
+    var hour: Int
+    var minute: Int
+    var second: Int = 0
+
+    static func < (a: ClockTime, b: ClockTime) -> Bool {
+        (a.hour, a.minute, a.second) < (b.hour, b.minute, b.second)
+    }
+
+    var text: String {
+        String(format: "%02d:%02d:%02d", hour, minute, second)
+    }
+
+    init(hour: Int, minute: Int, second: Int = 0) {
+        self.hour = hour
+        self.minute = minute
+        self.second = second
+    }
+
+    init?(text: String) {
+        let parts = text.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts.allSatisfy({ $0.count == 2 }),
+            let hour = Int(parts[0]), let minute = Int(parts[1]), let second = Int(parts[2]),
+            (0..<24).contains(hour), (0..<60).contains(minute), (0..<60).contains(second)
+        else { return nil }
+        self.init(hour: hour, minute: minute, second: second)
+    }
+
+    /// The time of day `date` shows in `calendar`'s time zone, to the minute.
+    init(_ date: Date, in calendar: Calendar = .current) {
+        let c = calendar.dateComponents([.hour, .minute], from: date)
+        self.init(hour: c.hour!, minute: c.minute!)
+    }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        guard let time = ClockTime(text: raw) else {
+            throw DecodingError.dataCorrupted(
+                .init(codingPath: decoder.codingPath, debugDescription: "bad time \(raw)"))
+        }
+        self = time
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(text)
+    }
+}
+
+/// A due date with an optional time of day, like `todo_core::Due`. On the wire it is two
+/// fields, `due` and `due_time`, so older clients keep reading `due`.
+struct Due: Hashable, Comparable, Sendable {
+    var day: CalendarDay
+    var time: ClockTime?
+
+    /// By day; within a day, timed before untimed, in time order.
+    static func < (a: Due, b: Due) -> Bool {
+        if a.day != b.day { return a.day < b.day }
+        switch (a.time, b.time) {
+        case let (x?, y?): return x < y
+        case (_?, nil): return true
+        default: return false
+        }
+    }
+
+    /// The moment it falls due: its time, or the start of its day.
+    func date(in calendar: Calendar = .current) -> Date? {
+        guard let start = day.date(in: calendar) else { return nil }
+        guard let time else { return start }
+        return calendar.date(
+            bySettingHour: time.hour, minute: time.minute, second: time.second, of: start)
+    }
+
+    /// A timed due is overdue once its time passes; a date-only one once its day does.
+    func isOverdue(at now: Date, in calendar: Calendar = .current) -> Bool {
+        guard time != nil else { return day < CalendarDay(now, in: calendar) }
+        return date(in: calendar).map { $0 < now } ?? false
+    }
+
+    /// A device-local key: the date, then the time when there is one.
+    var text: String {
+        guard let time else { return day.text }
+        return "\(day.text)T\(String(format: "%02d:%02d", time.hour, time.minute))"
+    }
+}
+
 extension Calendar {
     static let gregorianUTC: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
@@ -141,6 +228,8 @@ struct WireTask: Equatable, Codable, Sendable {
     var title: String
     var notes: String
     var due: CalendarDay?
+    /// Older servers and clients omit it, so a missing key decodes as nil.
+    var dueTime: ClockTime? = nil
     var priority: Priority
     var done: Bool
     var updatedAt: Timestamp
@@ -149,10 +238,11 @@ struct WireTask: Equatable, Codable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, title, notes, due, priority, done, deleted
         case listID = "list_id"
+        case dueTime = "due_time"
         case updatedAt = "updated_at"
     }
 
-    // `due` must be an explicit null, not an omitted key, to match what Rust writes.
+    // `due` and `due_time` must be explicit nulls, not omitted keys, to match what Rust writes.
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
@@ -160,6 +250,7 @@ struct WireTask: Equatable, Codable, Sendable {
         try c.encode(title, forKey: .title)
         try c.encode(notes, forKey: .notes)
         try c.encode(due, forKey: .due)
+        try c.encode(dueTime, forKey: .dueTime)
         try c.encode(priority, forKey: .priority)
         try c.encode(done, forKey: .done)
         try c.encode(updatedAt, forKey: .updatedAt)

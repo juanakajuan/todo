@@ -9,7 +9,7 @@ mod tray;
 use std::sync::{Arc, Mutex};
 
 use chrono::{Datelike, NaiveDate, NaiveDateTime};
-use due::{DueError, Urgency, label, parse_due};
+use due::{DueError, Urgency, edit_text, label, parse_due};
 use gpui::{
     Action, App, Application, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable, Global,
     Hsla, KeyBinding, Pixels, ScrollHandle, Subscription, Window, WindowBounds, WindowOptions,
@@ -153,7 +153,12 @@ fn shown(live: &[Task], lists: &[List], view: View, today: NaiveDate) -> Vec<Tas
         .cloned()
         .collect();
     tasks.sort_by(|a, b| {
-        (a.done, a.due.is_none(), a.due, &a.title).cmp(&(b.done, b.due.is_none(), b.due, &b.title))
+        (a.done, a.due.is_none(), a.due_at(), &a.title).cmp(&(
+            b.done,
+            b.due.is_none(),
+            b.due_at(),
+            &b.title,
+        ))
     });
     tasks
 }
@@ -512,8 +517,8 @@ impl TodoApp {
         let Some(task) = self.tasks.iter().find(|t| t.id == id) else {
             return;
         };
-        let current = task.due.map(|d| d.to_string()).unwrap_or_default();
-        let input = cx.new(|cx| TextInput::new("Due: today, fri, +3, 12/24…", &current, cx));
+        let current = task.due_at().map(edit_text).unwrap_or_default();
+        let input = cx.new(|cx| TextInput::new("Due: today, fri 9am, +3, 12/24…", &current, cx));
         let events = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
             InputEvent::Submit => this.submit_due(window, cx),
             InputEvent::Cancel => this.finish_edit(false, window, cx),
@@ -592,9 +597,9 @@ impl TodoApp {
                 let due = parse_due(input.read(cx).text(), self.today());
                 if commit
                     && let Ok(due) = due
-                    && self.tasks.iter().any(|t| t.id == id && t.due != due)
+                    && self.tasks.iter().any(|t| t.id == id && t.due_at() != due)
                 {
-                    self.edit(id, |t| t.due = due, cx);
+                    self.edit(id, |t| t.set_due(due), cx);
                 }
             }
             Mode::RenamingList { id, input, .. } => {
@@ -743,7 +748,7 @@ impl TodoApp {
     fn render_tasks(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let task_bar = scrollbar(&self.task_scroll, px(-12.), theme);
-        let today = self.today();
+        let now = (self.now)();
         div()
             .flex_1()
             .h_full()
@@ -786,7 +791,7 @@ impl TodoApp {
                                 self.tasks
                                     .iter()
                                     .enumerate()
-                                    .map(|(ix, task)| self.render_task(ix, task, today, cx)),
+                                    .map(|(ix, task)| self.render_task(ix, task, now, cx)),
                             ),
                     )
                     .children(task_bar),
@@ -798,14 +803,14 @@ impl TodoApp {
     fn render_meta(
         &self,
         task: &Task,
-        today: chrono::NaiveDate,
+        now: NaiveDateTime,
         cx: &Context<Self>,
     ) -> Option<gpui::Div> {
         let theme = cx.theme();
         let id = task.id;
         let list = list_label(home(task.list_id, &self.lists), self.current);
-        let due = task.due.map(|due| {
-            let (text, urgency) = label(due, today);
+        let due = task.due_at().map(|due| {
+            let (text, urgency) = label(due, now);
             let color = match urgency {
                 _ if task.done => theme.text_muted,
                 Urgency::Overdue => theme.danger,
@@ -910,11 +915,11 @@ impl TodoApp {
 
     /// Today's calendar icon: in `danger` while a task is overdue, else in the accent.
     fn today_icon(&self, size: Pixels, theme: &Theme) -> gpui::Div {
-        let today = self.today();
-        let overdue = self
-            .live
-            .iter()
-            .any(|t| notify::is_due(t, today) && t.due < Some(today));
+        let now = (self.now)();
+        let today = now.date();
+        let overdue = self.live.iter().any(|t| {
+            notify::is_due(t, today) && t.due_at().is_some_and(|due| due::is_overdue(due, now))
+        });
         calendar_icon(
             today.day(),
             size,
@@ -926,7 +931,7 @@ impl TodoApp {
         &self,
         ix: usize,
         task: &Task,
-        today: chrono::NaiveDate,
+        now: NaiveDateTime,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         // The divider starts under the title: row padding + checkbox + gap.
@@ -936,7 +941,7 @@ impl TodoApp {
         let theme = cx.theme();
         let id = task.id;
         let selected = self.selected == Some(id);
-        let meta = self.render_meta(task, today, cx);
+        let meta = self.render_meta(task, now, cx);
         div()
             .id(ix)
             .flex()
