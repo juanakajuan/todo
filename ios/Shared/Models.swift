@@ -11,6 +11,7 @@ final class TaskItem {
     var dueText: String?
     /// `HH:MM:SS`, only meaningful with `dueText`. Read both through `dueAt`.
     var dueTimeText: String?
+    var repeatText: String?
     var priorityRaw: String
     var done: Bool
     var updatedAtNanos: Int64
@@ -23,6 +24,7 @@ final class TaskItem {
         notes = wire.notes
         dueText = wire.due?.text
         dueTimeText = wire.dueTime?.text
+        repeatText = wire.recurrence?.text
         priorityRaw = wire.priority.rawValue
         done = wire.done
         updatedAtNanos = wire.updatedAt.nanosSinceEpoch
@@ -43,7 +45,13 @@ final class TaskItem {
         set {
             dueText = newValue?.day.text
             dueTimeText = newValue?.time?.text
+            if newValue == nil { repeatText = nil }
         }
+    }
+
+    var recurrence: Repeat? {
+        get { due == nil ? nil : repeatText.flatMap(Repeat.init(text:)) }
+        set { repeatText = due == nil ? nil : newValue?.text }
     }
 
     var priority: Priority {
@@ -59,13 +67,18 @@ final class TaskItem {
     var wire: WireTask {
         WireTask(
             id: WireID(id), listID: WireID(listID), title: title, notes: notes, due: due,
-            dueTime: dueTime, priority: priority, done: done, updatedAt: updatedAt, deleted: deleted)
+            dueTime: dueTime, priority: priority, done: done, updatedAt: updatedAt, deleted: deleted,
+            recurrence: recurrence)
     }
 
     /// The one way a task becomes done or undone: the app's `TodoStore` and the widget's intent
     /// both come through here, so `updated_at` is always stamped with the change.
     func setDone(_ done: Bool, at stamp: Timestamp) {
-        self.done = done
+        if done, let recurrence, let due {
+            dueText = recurrence.next(after: max(due, CalendarDay(stamp.date))).text
+        } else {
+            self.done = done
+        }
         updatedAt = stamp
     }
 
@@ -88,6 +101,7 @@ final class TaskItem {
         notes = wire.notes
         dueText = wire.due?.text
         dueTimeText = wire.dueTime?.text
+        repeatText = wire.recurrence?.text
         priority = wire.priority
         done = wire.done
         updatedAt = wire.updatedAt

@@ -14,6 +14,15 @@ private enum Order {
         return a.utf8.lexicographicallyPrecedes(b.utf8) ? -1 : 1
     }
 
+    static func compare(_ a: String?, _ b: String?) -> Int {
+        switch (a, b) {
+        case (nil, nil): return 0
+        case (nil, _): return -1
+        case (_, nil): return 1
+        case let (a?, b?): return compare(a, b)
+        }
+    }
+
     static func compare(_ a: Bool, _ b: Bool) -> Int {
         compare(a ? 1 : 0, b ? 1 : 0)
     }
@@ -50,6 +59,7 @@ extension WireTask {
             { Order.compare(due, other.due) },
             { Order.compare(listID, other.listID) },
             { Order.compare(dueTime, other.dueTime) },
+            { Order.compare(recurrence?.text, other.recurrence?.text) },
         ])
     }
 

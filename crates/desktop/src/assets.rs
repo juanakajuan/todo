@@ -5,13 +5,15 @@ use gpui::{AssetSource, Result, SharedString};
 /// Icon paths, as `svg().path(..)` takes them.
 pub const CALENDAR: &str = "icons/calendar.svg";
 pub const INBOX: &str = "icons/inbox.svg";
+pub const REPEAT: &str = "icons/repeat.svg";
 pub const SIDEBAR: &str = "icons/sidebar.svg";
 pub const BACK: &str = "icons/back.svg";
 pub const FORWARD: &str = "icons/forward.svg";
 
-const FILES: [(&str, &[u8]); 5] = [
+const FILES: [(&str, &[u8]); 6] = [
     (CALENDAR, include_bytes!("../assets/icons/calendar.svg")),
     (INBOX, include_bytes!("../assets/icons/inbox.svg")),
+    (REPEAT, include_bytes!("../assets/icons/repeat.svg")),
     (SIDEBAR, include_bytes!("../assets/icons/sidebar.svg")),
     (BACK, include_bytes!("../assets/icons/back.svg")),
     (FORWARD, include_bytes!("../assets/icons/forward.svg")),

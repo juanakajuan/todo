@@ -32,6 +32,8 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - Each type's `merge` is commutative: equal timestamps break ties on a total order (`tiebreak_key`).
 - `INBOX` is a built-in virtual list. It is never stored as a `List`, never renamed and never deleted.
 - A task's due is two wire fields: `due` (a date) and `due_time` (an optional `NaiveTime`, `#[serde(default)]` so older rows parse). Read and write them together through `Task::due_at` and `Task::set_due`, which use `Due`. `Due` sorts by date, then timed before untimed, then time.
+- `repeat` is an optional `Repeat` (`#[serde(default)]`): every N days, weekly on a set of weekdays, or monthly on a day (shorter months use their last day). On the wire it is one canonical string (`days:2`, `weekly:mon,thu`, `monthly:31`), and the merge tiebreak compares that string last. It needs a due date: `set_due(None)` clears it. `Task::schedule` and `Task::set_schedule` read and write due and repeat together.
+- `Task::complete` checks a task off. A repeating task stays undone and its due date moves to the next occurrence after both today and the old date, keeping its time. So an overdue chore counts from today, and one checked off early still moves forward. The notification ledger keys on (task id, due), so each occurrence re-arms.
 
 ### `crates/todo-store`
 
@@ -80,6 +82,7 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 **Due dates**
 - A due is a date with an optional time of day. `d` on the selected task opens an inline input.
 - `due.rs` parses `today`, `tmr`, weekdays, `+3`, `2w`, `12/24` and `2026-12-24`, each with an optional time after it (`1pm`, `9:30 am`, `13:00`). A time alone means today. An empty entry clears the date. An invalid entry stays open, with the error shown in `danger`.
+- A leading `every` rule repeats the task: `every day`, `every 2 days`, `every mon,thu`, `every week`, `every month` or `every 15th`. A date after the rule sets the first occurrence; without one it is the first match from today, and `week` and `month` repeat on that day. The input opens with the repeat written out (`every 2 days 2026-12-08`), so Enter keeps it. A repeating row shows a repeat icon in `success`. `space` calls `Task::complete`.
 - Each row shows a label at the right: overdue in `danger`, today in the accent, later dates muted. A timed task shows `1 PM` today and `Tue 1 PM` later, and is overdue once its time passes. The hub emits `HubEvent::Tick` every 60s, so the view redraws when that happens.
 - Tasks sort by (done, undated last, due, title), with `Due`'s order inside a day. `TodoApp::now` is the injectable clock.
 
@@ -122,8 +125,10 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
   - an exact-integer nanosecond `Timestamp`;
   - `ClockTime` (`HH:MM:SS`, like chrono's `NaiveTime`) and `Due`, a `CalendarDay` with an optional `ClockTime`. `TaskItem.dueAt` reads and writes both stored fields together;
   - `Merge.swift`, which uses the same total order as `todo-core` (UTF-8 byte order for strings, and `nil < some`).
+  - `Repeat`, with the same canonical string and dates as `todo_core::Repeat`. `WireTask.recurrence` holds it, because `repeat` is a Swift keyword; the JSON key is `repeat`.
 - `TodoTests/Fixtures/server_snapshot.json` is a real server response.
 - `Models/` has the SwiftData `TaskItem` and `TaskList`, the display rules, and `TodoStore`. In `TodoStore`, every local edit stamps `updated_at`, deletes are tombstones, and `merge` applies a server snapshot.
+- `TaskItem.setDone` follows `Task::complete`: a repeating task moves to its next occurrence instead of being checked off. The Due and Edit sheets have a Repeat menu (Never, Daily, Weekly, Monthly on the due day, plus any repeat set on the desktop). A repeating row shows a `repeat` symbol in `Theme.success`.
 - Today is a `ListRef` case, like `.inbox`, and the launch screen: `RootView` starts its `NavigationStack` path at `[.today]`, so Back reaches Lists. It shows `dueNow` (the widget's rule), adds tasks to Inbox due today, and recomputes the day on scene activation and `.NSCalendarDayChanged`.
 - `TodoStore.didChange` runs after any save that changed something, whether a local edit or a sync merge. It reloads the widget timelines and replans reminders.
 - Sheets close one of two ways. Edit Task holds a draft: Cancel and Save, and `interactiveDismissDisabled` blocks a swipe-down while the draft has changes. Due and Settings apply at once: a Due day pick applies and closes, the time applies and stays open (Done closes), and Settings saves the URL whenever the sheet closes, by Done or by swipe-down.

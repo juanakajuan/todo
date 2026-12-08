@@ -75,7 +75,7 @@ func fixtureData(_ name: String) throws -> Data {
             try JSONSerialization.jsonObject(with: JSONEncoder().encode(task)) as? [String: Any])
         #expect(
             Set(json.keys)
-                == ["id", "list_id", "title", "notes", "due", "due_time", "priority", "done", "updated_at", "deleted"])
+                == ["id", "list_id", "title", "notes", "due", "due_time", "priority", "done", "repeat", "updated_at", "deleted"])
         #expect(json["id"] as? String == "abcdef00-0000-4000-8000-000000000001")
         #expect(json["list_id"] as? String == "5f0c8a1e-2b7d-4c39-9e61-a3d417b0c5e2")
         #expect(json["due"] is NSNull)

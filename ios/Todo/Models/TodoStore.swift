@@ -107,17 +107,26 @@ final class TodoStore {
         touch(task)
     }
 
+    func setRepeat(_ task: TaskItem, _ recurrence: Repeat?) {
+        guard task.dueAt != nil, recurrence != task.recurrence else { return }
+        task.recurrence = recurrence
+        touch(task)
+    }
+
     func update(
-        _ task: TaskItem, title: String, notes: String, due: Due?, priority: Priority
+        _ task: TaskItem, title: String, notes: String, due: Due?, recurrence: Repeat?,
+        priority: Priority
     ) {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let recurrence = due == nil ? nil : recurrence
         guard !title.isEmpty else { return }
         guard title != task.title || notes != task.notes || due != task.dueAt
-            || priority != task.priority
+            || recurrence != task.recurrence || priority != task.priority
         else { return }
         task.title = title
         task.notes = notes
         task.dueAt = due
+        task.recurrence = recurrence
         task.priority = priority
         touch(task)
     }

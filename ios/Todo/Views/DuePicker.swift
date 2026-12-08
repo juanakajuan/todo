@@ -35,6 +35,7 @@ enum DuePreset: CaseIterable {
 /// can close; changing the time leaves it open.
 struct DuePicker: View {
     @Binding var due: Due?
+    @Binding var recurrence: Repeat?
     var onPickDay: () -> Void = {}
 
     var body: some View {
@@ -58,6 +59,7 @@ struct DuePicker: View {
             if due != nil {
                 Button("No Due Date", systemImage: "calendar.badge.minus") {
                     due = nil
+                    recurrence = nil
                     onPickDay()
                 }
             }
@@ -73,6 +75,15 @@ struct DuePicker: View {
                     DatePicker("At", selection: time(current), displayedComponents: .hourAndMinute)
                         .accessibilityIdentifier("dueTime")
                 }
+                Picker(selection: $recurrence) {
+                    ForEach(Self.repeatChoices(for: current.day, keeping: recurrence), id: \.self) {
+                        Text($0?.title ?? "Never").tag($0)
+                    }
+                } label: {
+                    Label("Repeat", systemImage: "repeat")
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("dueRepeat")
             }
             .listRowBackground(Theme.surface)
         }
@@ -109,6 +120,12 @@ struct DuePicker: View {
         Binding(
             get: { due?.day.date() ?? Date() },
             set: { pick(CalendarDay($0)) })
+    }
+
+    static func repeatChoices(for day: CalendarDay, keeping current: Repeat?) -> [Repeat?] {
+        var choices: [Repeat?] = [nil, .days(1), .weekly([Weekday(day)]), .monthly(day.day)]
+        if let current, !choices.contains(current) { choices.append(current) }
+        return choices
     }
 
     static func nextHour(after now: Date, in calendar: Calendar = .current) -> ClockTime {
