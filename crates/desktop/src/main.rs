@@ -856,7 +856,13 @@ impl TodoApp {
             .id(ix)
             .flex()
             .flex_col()
-            .when(selected, |d| d.bg(theme.surface_hover))
+            .rounded_md()
+            .border_1()
+            .border_color(if selected {
+                theme.accent
+            } else {
+                gpui::transparent_black()
+            })
             .hover(|s| s.bg(theme.surface_hover))
             .cursor_pointer()
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -876,7 +882,7 @@ impl TodoApp {
                     .child(
                         div()
                             .id("check")
-                            .mt(px(1.))
+                            .mt(px(3.))
                             .size(px(CHECK))
                             .flex_none()
                             .rounded_full()
