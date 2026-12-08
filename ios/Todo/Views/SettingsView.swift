@@ -17,6 +17,7 @@ struct SettingsView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("serverURL")
+                        .onSubmit(save)
                 } header: {
                     Text("Server")
                 } footer: {
@@ -36,17 +37,18 @@ struct SettingsView: View {
             .themedList()
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            // Like iOS Settings, there is nothing to cancel: closing the sheet any way saves.
+            .onDisappear(perform: save)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        UserDefaults.standard.set(
-                            url.trimmingCharacters(in: .whitespacesAndNewlines),
-                            forKey: ServerConfig.defaultsKey)
-                        dismiss()
-                        Task { await sync.sync() }
-                    }
+                    Button("Done") { dismiss() }
                 }
             }
         }
+    }
+
+    private func save() {
+        guard ServerConfig.save(url) else { return }
+        Task { await sync.sync() }
     }
 }

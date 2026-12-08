@@ -24,6 +24,15 @@ enum ServerConfig {
         environment[overrideKey] != nil || defaults.string(forKey: overrideKey) != nil
     }
 
+    /// Stores what the user typed in Settings, trimmed. Returns whether the saved value changed.
+    @discardableResult
+    static func save(_ text: String, defaults: UserDefaults = .standard) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text != defaults.string(forKey: defaultsKey) ?? "" else { return false }
+        defaults.set(text, forKey: defaultsKey)
+        return true
+    }
+
     /// `host:8787` and `http://host:8787/` both become `http://host:8787`. Empty is local-only.
     static func normalize(_ text: String) -> URL? {
         var text = text.trimmingCharacters(in: .whitespacesAndNewlines)

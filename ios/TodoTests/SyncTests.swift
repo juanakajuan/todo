@@ -103,6 +103,16 @@ private final class FakeServer: @unchecked Sendable {
         #expect(ServerConfig.normalize("https://h.example")?.absoluteString == "https://h.example")
     }
 
+    @Test func savingTheURLReportsOnlyRealChanges() throws {
+        let defaults = try #require(UserDefaults(suiteName: "SyncTests.\(UUID())"))
+        #expect(!ServerConfig.save("  ", defaults: defaults), "empty over nothing is no change")
+        #expect(ServerConfig.save(" host:8787\n", defaults: defaults))
+        #expect(defaults.string(forKey: ServerConfig.defaultsKey) == "host:8787")
+        #expect(!ServerConfig.save("host:8787", defaults: defaults))
+        #expect(ServerConfig.save("", defaults: defaults))
+        #expect(ServerConfig.current(environment: [:], defaults: defaults) == nil)
+    }
+
     @Test func environmentOverridesSavedURL() throws {
         let defaults = try #require(UserDefaults(suiteName: "SyncTests.\(UUID())"))
         defaults.set("saved:1", forKey: ServerConfig.defaultsKey)

@@ -49,6 +49,12 @@ struct EditTaskSheet: View {
             }
         }
         .presentationDetents([.large])
+        // Swiping down would drop the edits, so only Cancel or Save close a changed draft.
+        .interactiveDismissDisabled(hasChanges)
+    }
+
+    private var hasChanges: Bool {
+        title != task.title || notes != task.notes || due != task.due || priority != task.priority
     }
 
     private func save() {
