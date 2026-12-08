@@ -7,6 +7,18 @@ func home(of listID: UUID, liveLists: Set<UUID>) -> UUID {
     liveLists.contains(listID) ? listID : WireID.inbox.uuid
 }
 
+/// The list a task row names, or nil when the view is already that list. Only cross-list views
+/// (Today, #22) show a task whose home differs from the list being viewed.
+func listLabel(home: UUID, viewing: UUID) -> UUID? {
+    home == viewing ? nil : home
+}
+
+/// What a row's list label shows: the built-in Inbox, or a live list by name.
+enum ListBadge: Equatable {
+    case inbox
+    case list(String)
+}
+
 /// (done, undated last, due, title), like the desktop. Titles compare by UTF-8 bytes.
 func displayOrder(_ tasks: [TaskItem]) -> [TaskItem] {
     tasks.sorted { a, b in

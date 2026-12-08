@@ -33,9 +33,13 @@ struct TaskListView: View {
     var body: some View {
         let tasks = tasks
         let today = CalendarDay(Date())
+        let live = Set(liveLists.map(\.id))
         List {
             ForEach(tasks) { task in
-                TaskRow(task: task, today: today, onToggle: { toggle(task) }, onEdit: { editing = task })
+                TaskRow(
+                    task: task, today: today,
+                    list: badge(for: task, live: live),
+                    onToggle: { toggle(task) }, onEdit: { editing = task })
                     .listRowBackground(Theme.surface)
                     .contextMenu {
                         doneButton(task)
@@ -68,6 +72,13 @@ struct TaskListView: View {
         .onChange(of: liveLists.contains { $0.id == ref.id } || ref == .inbox) { _, exists in
             if !exists { dismiss() }
         }
+    }
+
+    private func badge(for task: TaskItem, live: Set<UUID>) -> ListBadge? {
+        let homeID = home(of: task.listID, liveLists: live)
+        guard let id = listLabel(home: homeID, viewing: ref.id) else { return nil }
+        if id == WireID.inbox.uuid { return .inbox }
+        return .list(liveLists.first { $0.id == id }?.name ?? "")
     }
 
     private var quickAdd: some View {
@@ -120,8 +131,11 @@ struct TaskListView: View {
 struct TaskRow: View {
     let task: TaskItem
     let today: CalendarDay
+    var list: ListBadge?
     let onToggle: () -> Void
     let onEdit: () -> Void
+
+    private var due: DueLabel? { task.due.map { dueLabel(for: $0, today: today) } }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -133,30 +147,64 @@ struct TaskRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel(task.done ? "Mark not done" : "Mark done")
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(task.title)
-                    .strikethrough(task.done)
-                    .foregroundStyle(task.done ? Theme.textMuted : Theme.text)
-                if let due = task.due {
-                    let label = dueLabel(for: due, today: today)
-                    Text(label.text)
-                        .font(.caption)
-                        .foregroundStyle(color(label.urgency))
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(task.title)
+                        .strikethrough(task.done)
+                        .foregroundStyle(task.done ? Theme.textMuted : Theme.text)
+                    Spacer(minLength: 0)
+                    if task.priority != .none {
+                        Image(systemName: "flag.fill")
+                            .font(.caption)
+                            .foregroundStyle(Theme.flag(task.priority))
+                            .accessibilityLabel("\(task.priority.rawValue) priority")
+                    }
+                }
+                if due != nil || list != nil {
+                    HStack(spacing: 8) {
+                        if let due {
+                            Label(due.text, systemImage: "calendar")
+                                .labelStyle(MetaLabelStyle())
+                                .foregroundStyle(color(due.urgency))
+                        }
+                        Spacer(minLength: 0)
+                        if let list { listLabelView(list) }
+                    }
+                    .font(.caption)
                 }
             }
-            Spacer(minLength: 0)
-            if task.priority != .none {
-                Image(systemName: "flag.fill")
-                    .font(.caption)
-                    .foregroundStyle(Theme.flag(task.priority))
-                    .accessibilityLabel("\(task.priority.rawValue) priority")
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // The divider starts at the title, not under the checkbox.
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
         .contentShape(Rectangle())
         .onTapGesture(perform: onEdit)
+        .listRowSeparatorTint(Theme.border)
+    }
+
+    @ViewBuilder
+    private func listLabelView(_ badge: ListBadge) -> some View {
+        switch badge {
+        case .inbox:
+            Label("Inbox", systemImage: "tray")
+                .labelStyle(MetaLabelStyle())
+                .foregroundStyle(Theme.textMuted)
+        case .list(let name):
+            Text("#\(name)").foregroundStyle(Theme.textMuted)
+        }
     }
 
     private func color(_ urgency: Urgency) -> Color {
         task.done ? Theme.textMuted : Theme.due(urgency)
+    }
+}
+
+/// An icon snug against its text, for a row's metadata line.
+private struct MetaLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.icon
+            configuration.title
+        }
     }
 }
