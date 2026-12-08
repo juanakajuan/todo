@@ -1,6 +1,6 @@
 # Lists
 
-The Lists screen shows Inbox, then the user's lists by name with their open counts. The user creates a list with `+`, renames it from the long-press menu, and deletes it (and its tasks) with a trailing swipe and a confirmation. Inbox can be neither renamed nor deleted.
+The Lists screen shows Today (a virtual view of every task due today or earlier, with a calendar icon of today's day number), Inbox, then the user's lists by name with their open counts. The user creates a list with `+`, renames it from the long-press menu, and deletes it (and its tasks) with a trailing swipe and a confirmation. Inbox can be neither renamed nor deleted.
 
 ## Sub-features
 
@@ -11,7 +11,7 @@ The Lists screen shows Inbox, then the user's lists by name with their open coun
 
 ## How to get to it (user POV)
 
-The app's first screen, titled "Lists".
+The app opens on Today; Back reaches this screen, titled "Lists".
 
 ## Driving it with verify-ios.sh
 

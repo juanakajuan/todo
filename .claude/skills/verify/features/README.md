@@ -4,7 +4,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 
 ## Baseline preconditions
 
-- Start with `$V up` (or `$V up --sync` for the sync feature). The app opens on an empty local database: sidebar `Inbox`, heading `Inbox`, text `No tasks`, browsing mode.
+- Start with `$V up` (or `$V up --sync` for the sync feature). The app opens on an empty local database: sidebar `Today`, `Inbox`, heading `Today`, text `No tasks`, browsing mode. Recipes that start in Inbox press `$V key ctrl+2` first (except `today.md`).
 - Run `$V doctor` and require every line to be `ok`.
 - Never drive an instance that this run did not start. Never set `TODO_SERVER_URL` to the real server.
 
@@ -30,6 +30,7 @@ Each feature file starts with an H1 title and one paragraph that describes the u
 
 - [Tasks](./tasks.md): add, select, complete, rename and delete a task.
 - [Lists](./lists.md): create, switch, rename and delete lists in the sidebar.
+- [Today](./today.md): the built-in view of tasks due today or overdue, with its count.
 - [Due dates](./due-dates.md): set, change and clear a due date, the error state, labels, and sort order.
 - [Notifications](./notifications.md): announce due and overdue tasks from 09:00, once per task and due date.
 - [Sync](./sync.md): push local edits to the server and pull edits from other devices.

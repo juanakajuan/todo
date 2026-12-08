@@ -14,6 +14,7 @@ final class ListNameTests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["TODO_IN_MEMORY"] = "1"
         app.launch()
+        app.showLists()
 
         app.buttons["addList"].tap()
         let newList = app.alerts["New List"]

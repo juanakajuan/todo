@@ -2,14 +2,44 @@ import SwiftData
 import SwiftUI
 
 enum ListRef: Hashable {
+    /// Virtual like Inbox: every live, undone task due today or earlier, from all lists.
+    case today
     case inbox
     case list(UUID)
 
+    /// The list a new task lands in. Today has no list of its own, so its tasks go to Inbox.
     var id: UUID {
         switch self {
-        case .inbox: TodoStore.inbox
+        case .today, .inbox: TodoStore.inbox
         case .list(let id): id
         }
+    }
+}
+
+/// Keeps `today` right across midnight: when the scene becomes active, when the calendar day
+/// rolls over and when the clock or time zone changes.
+private struct TracksToday: ViewModifier {
+    @Binding var today: CalendarDay
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: scenePhase) { _, phase in if phase == .active { refresh() } }
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in refresh() }
+            .onReceive(
+                NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
+            ) { _ in refresh() }
+    }
+
+    private func refresh() {
+        let now = CalendarDay(Date())
+        if now != today { today = now }
+    }
+}
+
+extension View {
+    func tracksToday(_ today: Binding<CalendarDay>) -> some View {
+        modifier(TracksToday(today: today))
     }
 }
 
@@ -24,6 +54,7 @@ struct ListsView: View {
     @State private var renaming: TaskList?
     @State private var pendingDelete: TaskList?
     @State private var draft = ""
+    @State private var today = CalendarDay(Date())
 
     private var lists: [TaskList] { displayOrder(allLists.filter { !$0.deleted }) }
 
@@ -37,8 +68,16 @@ struct ListsView: View {
 
     var body: some View {
         let counts = openCounts
+        let dueCount = dueNow(allTasks, today: today).count
+        let overdue = allTasks.contains { !$0.deleted && !$0.done && ($0.due.map { $0 < today } ?? false) }
         List {
             Section {
+                NavigationLink(value: ListRef.today) {
+                    row(
+                        "Today", systemImage: "\(today.day).calendar", count: dueCount,
+                        tint: overdue ? Theme.danger : Theme.accent)
+                }
+                .listRowBackground(Theme.surface)
                 NavigationLink(value: ListRef.inbox) {
                     row("Inbox", systemImage: "tray", count: counts[TodoStore.inbox] ?? 0)
                 }
@@ -60,6 +99,7 @@ struct ListsView: View {
             }
         }
         .themedList()
+        .tracksToday($today)
         .navigationTitle("Lists")
         .navigationDestination(for: ListRef.self) { TaskListView(ref: $0) }
         .refreshable { await sync.sync() }
@@ -114,9 +154,15 @@ struct ListsView: View {
         Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = list }
     }
 
-    private func row(_ title: String, systemImage: String, count: Int) -> some View {
+    private func row(
+        _ title: String, systemImage: String, count: Int, tint: Color? = nil
+    ) -> some View {
         HStack {
-            Label(title, systemImage: systemImage).foregroundStyle(Theme.text)
+            Label {
+                Text(title).foregroundStyle(Theme.text)
+            } icon: {
+                Image(systemName: systemImage).foregroundStyle(tint ?? Theme.text)
+            }
             Spacer()
             if count > 0 {
                 Text("\(count)").foregroundStyle(Theme.textMuted).monospacedDigit()

@@ -19,13 +19,16 @@ use crate::{
 
 const SYNC_INTERVAL: Duration = Duration::from_secs(30);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
-const NOTIFY_INTERVAL: Duration = Duration::from_secs(60);
+const NOTIFY_INTERVAL: Duration = Duration::from_mins(1);
 const TRAY_POLL: Duration = Duration::from_millis(150);
 
 #[derive(Debug, Clone, Copy)]
 pub enum HubEvent {
     /// A sync changed the store. An open view reloads from it.
     Synced,
+    /// The notification tick (every `NOTIFY_INTERVAL`). An open view recomputes what is
+    /// due, so Today rolls over at midnight.
+    Tick,
     /// The tray asked for the window.
     ShowRequested,
 }
@@ -154,8 +157,9 @@ impl Hub {
     fn start_notifier(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
-                let Ok(notices) = this.read_with(cx, |hub, _| {
+                let Ok(notices) = this.update(cx, |hub, cx| {
                     hub.update_tray();
+                    cx.emit(HubEvent::Tick);
                     hub.due_notices()
                 }) else {
                     return;

@@ -10,6 +10,7 @@ final class ContextMenuTests: XCTestCase {
         app = XCUIApplication()
         app.launchEnvironment["TODO_IN_MEMORY"] = "1"
         app.launch()
+        app.showLists()
     }
 
     @MainActor

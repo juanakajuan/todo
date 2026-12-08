@@ -20,6 +20,7 @@ final class EndToEndTests: XCTestCase {
         app.launchEnvironment["TODO_SERVER_URL"] = server
         app.launchEnvironment["TODO_IN_MEMORY"] = "1"
         app.launch()
+        app.showLists()
 
         let errands = app.staticTexts["Errands"]
         XCTAssertTrue(errands.waitForExistence(timeout: 15), "list was not pulled from the server")
@@ -60,6 +61,7 @@ final class EndToEndTests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["TODO_IN_MEMORY"] = "1"
         app.launch()
+        app.showLists()
         app.buttons["settings"].tap()
         XCTAssertTrue(app.textFields["serverURL"].waitForExistence(timeout: 3))
         if let shots = ProcessInfo.processInfo.environment["SHOT_DIR"] {

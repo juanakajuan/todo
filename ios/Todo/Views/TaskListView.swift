@@ -11,6 +11,7 @@ struct TaskListView: View {
     @Query private var allTasks: [TaskItem]
 
     @State private var draft = ""
+    @State private var today = CalendarDay(Date())
     @State private var editing: TaskItem?
     @State private var dueTarget: TaskItem?
     @FocusState private var quickAddFocused: Bool
@@ -19,12 +20,14 @@ struct TaskListView: View {
 
     private var title: String {
         switch ref {
+        case .today: "Today"
         case .inbox: "Inbox"
         case .list(let id): liveLists.first { $0.id == id }?.name ?? "List"
         }
     }
 
     private var tasks: [TaskItem] {
+        if ref == .today { return dueNow(allTasks, today: today) }
         let live = Set(liveLists.map(\.id))
         return displayOrder(
             allTasks.filter { !$0.deleted && home(of: $0.listID, liveLists: live) == ref.id })
@@ -32,28 +35,38 @@ struct TaskListView: View {
 
     var body: some View {
         let tasks = tasks
-        let today = CalendarDay(Date())
         List {
-            ForEach(tasks) { task in
-                TaskRow(task: task, today: today, onToggle: { toggle(task) }, onEdit: { editing = task })
-                    .listRowBackground(Theme.surface)
-                    .contextMenu {
-                        doneButton(task)
-                        dueButton(task)
-                        Button("Edit", systemImage: "square.and.pencil") { editing = task }
-                        Divider()
-                        deleteButton(task)
-                    }
-                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                        doneButton(task).tint(Theme.accent)
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        deleteButton(task).tint(Theme.danger)
-                        dueButton(task).tint(Theme.warning)
-                    }
+            Section {
+                ForEach(tasks) { task in
+                    TaskRow(task: task, today: today, onToggle: { toggle(task) }, onEdit: { editing = task })
+                        .listRowBackground(Theme.surface)
+                        .contextMenu {
+                            doneButton(task)
+                            dueButton(task)
+                            Button("Edit", systemImage: "square.and.pencil") { editing = task }
+                            Divider()
+                            deleteButton(task)
+                        }
+                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                            doneButton(task).tint(Theme.accent)
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            deleteButton(task).tint(Theme.danger)
+                            dueButton(task).tint(Theme.warning)
+                        }
+                }
+            } header: {
+                if ref == .today {
+                    Text("✓ \(tasks.count) \(tasks.count == 1 ? "task" : "tasks")")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.textMuted)
+                        .textCase(nil)
+                        .accessibilityIdentifier("todaySummary")
+                }
             }
         }
         .themedList()
+        .tracksToday($today)
         .overlay {
             if tasks.isEmpty {
                 ContentUnavailableView("No Tasks", systemImage: "checklist")
@@ -65,8 +78,16 @@ struct TaskListView: View {
         .safeAreaInset(edge: .bottom) { quickAdd }
         .sheet(item: $editing) { EditTaskSheet(task: $0) }
         .sheet(item: $dueTarget) { DueSheet(task: $0) }
-        .onChange(of: liveLists.contains { $0.id == ref.id } || ref == .inbox) { _, exists in
+        .onChange(of: exists) { _, exists in
             if !exists { dismiss() }
+        }
+    }
+
+    /// Inbox and Today are built in and always exist; a list goes away when it is deleted.
+    private var exists: Bool {
+        switch ref {
+        case .today, .inbox: true
+        case .list(let id): liveLists.contains { $0.id == id }
         }
     }
 
@@ -89,7 +110,8 @@ struct TaskListView: View {
     }
 
     private func submit() {
-        store.addTask(title: draft, in: ref.id)
+        // A task added in Today goes to Inbox and is due today, so it stays in view.
+        store.addTask(title: draft, in: ref.id, due: ref == .today ? today : nil)
         draft = ""
         // Return dismisses the keyboard by default; keep it up for the next task.
         quickAddFocused = true
