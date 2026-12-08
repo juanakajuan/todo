@@ -4,9 +4,19 @@ use todo_core::{INBOX, List, ListId, Task};
 use todo_store::Store;
 use uuid::Uuid;
 
-use crate::{TodoApp, bind_keys, hub::Hub, theme::Theme};
+use crate::{TodoApp, View, bind_keys, hub::Hub, theme::Theme};
 
+const INBOX_VIEW: View = View::List(INBOX);
+
+/// Opens the app on Inbox, where most tests start. `start` keeps the launch view.
 fn launch(cx: &mut TestAppContext) -> (Entity<TodoApp>, &mut VisualTestContext) {
+    let (app, cx) = start(cx);
+    cx.simulate_keystrokes("secondary-2");
+    assert_eq!(current(&app, cx), INBOX_VIEW);
+    (app, cx)
+}
+
+fn start(cx: &mut TestAppContext) -> (Entity<TodoApp>, &mut VisualTestContext) {
     cx.update(|cx| {
         cx.set_global(Theme::dark());
         bind_keys(cx);
@@ -211,7 +221,7 @@ fn list(app: &Entity<TodoApp>, cx: &mut VisualTestContext, name: &str) -> List {
         .unwrap_or_else(|| panic!("no list named {name:?}"))
 }
 
-fn current(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> ListId {
+fn current(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> View {
     app.read_with(cx, |app, _| app.current)
 }
 
@@ -225,7 +235,7 @@ fn create_list(app: &Entity<TodoApp>, cx: &mut VisualTestContext, name: &str) {
     cx.simulate_keystrokes("secondary-shift-n");
     cx.simulate_input(name);
     cx.simulate_keystrokes("enter escape");
-    let shown = app.read_with(cx, |app, _| app.list_name(app.current).to_owned());
+    let shown = app.read_with(cx, |app, _| app.title(app.current).to_owned());
     assert_eq!(shown, name);
 }
 
@@ -238,14 +248,14 @@ fn add_task(cx: &mut VisualTestContext, title: &str) {
 #[gpui::test]
 fn creating_a_list_with_the_keyboard_makes_it_current(cx: &mut TestAppContext) {
     let (app, cx) = launch(cx);
-    assert_eq!(current(&app, cx), INBOX);
+    assert_eq!(current(&app, cx), INBOX_VIEW);
     cx.simulate_keystrokes("secondary-shift-n");
     cx.simulate_input("Home");
     cx.simulate_keystrokes("enter");
     let home = list(&app, cx, "Home");
     assert!(!home.deleted);
-    assert_eq!(current(&app, cx), home.id);
-    assert_eq!(sidebar(&app, cx), ["Inbox", "Home"]);
+    assert_eq!(current(&app, cx), View::List(home.id));
+    assert_eq!(sidebar(&app, cx), ["Today", "Inbox", "Home"]);
 }
 
 #[gpui::test]
@@ -270,8 +280,8 @@ fn tasks_are_added_to_the_current_list_and_not_shown_in_inbox(cx: &mut TestAppCo
     let home = list(&app, cx, "Home");
     assert_eq!(task(&app, cx, "milk").list_id, home.id);
     assert_eq!(titles(&app, cx), ["milk"]);
-    cx.simulate_keystrokes("secondary-1");
-    assert_eq!(current(&app, cx), INBOX);
+    cx.simulate_keystrokes("secondary-2");
+    assert_eq!(current(&app, cx), INBOX_VIEW);
     assert_eq!(titles(&app, cx), ["inbox task"]);
 }
 
@@ -280,15 +290,17 @@ fn secondary_digits_select_sidebar_entries_sorted_by_name(cx: &mut TestAppContex
     let (app, cx) = launch(cx);
     create_list(&app, cx, "Work");
     create_list(&app, cx, "Home");
-    assert_eq!(sidebar(&app, cx), ["Inbox", "Home", "Work"]);
+    assert_eq!(sidebar(&app, cx), ["Today", "Inbox", "Home", "Work"]);
     cx.simulate_keystrokes("secondary-1");
-    assert_eq!(current(&app, cx), INBOX);
-    cx.simulate_keystrokes("secondary-3");
-    assert_eq!(current(&app, cx), list(&app, cx, "Work").id);
+    assert_eq!(current(&app, cx), View::Today);
     cx.simulate_keystrokes("secondary-2");
-    assert_eq!(current(&app, cx), list(&app, cx, "Home").id);
+    assert_eq!(current(&app, cx), INBOX_VIEW);
+    cx.simulate_keystrokes("secondary-4");
+    assert_eq!(current(&app, cx), View::List(list(&app, cx, "Work").id));
+    cx.simulate_keystrokes("secondary-3");
+    assert_eq!(current(&app, cx), View::List(list(&app, cx, "Home").id));
     cx.simulate_keystrokes("secondary-9");
-    assert_eq!(current(&app, cx), list(&app, cx, "Home").id);
+    assert_eq!(current(&app, cx), View::List(list(&app, cx, "Home").id));
 }
 
 #[gpui::test]
@@ -299,7 +311,7 @@ fn switching_lists_resets_the_task_selection(cx: &mut TestAppContext) {
     assert_eq!(selected_title(&app, cx).as_deref(), Some("a"));
     create_list(&app, cx, "Home");
     assert_eq!(selected_title(&app, cx), None);
-    cx.simulate_keystrokes("secondary-1");
+    cx.simulate_keystrokes("secondary-2");
     assert_eq!(selected_title(&app, cx), None);
 }
 
@@ -319,8 +331,8 @@ fn secondary_r_renames_the_current_list_and_escape_cancels(cx: &mut TestAppConte
     let after = list(&app, cx, "House");
     assert_eq!(after.id, before.id);
     assert!(after.updated_at > before.updated_at);
-    assert_eq!(sidebar(&app, cx), ["Inbox", "House"]);
-    assert_eq!(current(&app, cx), before.id);
+    assert_eq!(sidebar(&app, cx), ["Today", "Inbox", "House"]);
+    assert_eq!(current(&app, cx), View::List(before.id));
 }
 
 #[gpui::test]
@@ -330,7 +342,7 @@ fn inbox_cannot_be_renamed_or_deleted(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("secondary-r");
     cx.simulate_input("x");
     cx.simulate_keystrokes("enter secondary-shift-backspace");
-    assert_eq!(current(&app, cx), INBOX);
+    assert_eq!(current(&app, cx), INBOX_VIEW);
     assert_eq!(lists(&app, cx), Vec::<List>::new());
     assert_eq!(titles(&app, cx), ["a"]);
     assert!(!task(&app, cx, "a").deleted);
@@ -343,17 +355,17 @@ fn deleting_a_list_tombstones_it_and_its_tasks_and_returns_to_inbox(cx: &mut Tes
     create_list(&app, cx, "Home");
     create_list(&app, cx, "Work");
     add_task(cx, "work task");
-    cx.simulate_keystrokes("secondary-2");
+    cx.simulate_keystrokes("secondary-3");
     add_task(cx, "milk");
     add_task(cx, "eggs");
     cx.simulate_keystrokes("secondary-shift-backspace");
 
-    assert_eq!(current(&app, cx), INBOX);
+    assert_eq!(current(&app, cx), INBOX_VIEW);
     assert!(list(&app, cx, "Home").deleted);
     assert!(!list(&app, cx, "Work").deleted);
     assert!(task(&app, cx, "milk").deleted && task(&app, cx, "eggs").deleted);
     assert!(!task(&app, cx, "work task").deleted && !task(&app, cx, "keep").deleted);
-    assert_eq!(sidebar(&app, cx), ["Inbox", "Work"]);
+    assert_eq!(sidebar(&app, cx), ["Today", "Inbox", "Work"]);
     assert_eq!(titles(&app, cx), ["keep"]);
 }
 
@@ -370,13 +382,13 @@ fn a_task_in_a_missing_list_shows_in_inbox(cx: &mut TestAppContext) {
         app.save_all(vec![stranded], vec![gone.clone()], cx);
     });
     assert_eq!(titles(&app, cx), ["orphan"]);
-    cx.simulate_keystrokes("secondary-2");
+    cx.simulate_keystrokes("secondary-3");
     assert_eq!(titles(&app, cx), ["stranded"]);
 
     let mut tombstone = gone;
     tombstone.deleted = true;
     app.update(cx, |app, cx| app.save_all(Vec::new(), vec![tombstone], cx));
-    assert_eq!(current(&app, cx), INBOX);
+    assert_eq!(current(&app, cx), INBOX_VIEW);
     assert_eq!(titles(&app, cx), ["orphan", "stranded"]);
 }
 
@@ -617,4 +629,106 @@ fn scrollbar_thumb_tracks_the_scroll_position() {
     );
     let (_, tiny) = thumb(px(100.), px(100_000.), px(0.)).unwrap();
     assert_eq!(tiny, px(24.), "a long list keeps a grabbable thumb");
+}
+
+fn dated(list_id: ListId, title: &str, due: Option<NaiveDate>) -> Task {
+    let mut t = Task::new(list_id, title);
+    t.due = due;
+    t
+}
+
+/// The header's count line under the Today title.
+fn today_count(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> String {
+    app.read_with(cx, |app, _| {
+        let n = app.tasks.len();
+        format!("✓ {n} {}", if n == 1 { "task" } else { "tasks" })
+    })
+}
+
+#[gpui::test]
+fn the_app_opens_on_today(cx: &mut TestAppContext) {
+    let (app, cx) = start(cx);
+    assert_eq!(current(&app, cx), View::Today);
+    assert_eq!(sidebar(&app, cx)[0], "Today");
+    assert_eq!(titles(&app, cx), Vec::<String>::new());
+}
+
+#[gpui::test]
+fn today_shows_live_undone_tasks_due_today_or_earlier_from_every_list(cx: &mut TestAppContext) {
+    let (app, cx) = start(cx);
+    let today = date(2026, 12, 5);
+    let work = List::new("Work");
+    let mut done = dated(INBOX, "done", Some(today));
+    done.done = true;
+    let mut deleted = dated(INBOX, "deleted", Some(today));
+    deleted.deleted = true;
+    let tasks = vec![
+        dated(INBOX, "inbox today", Some(today)),
+        dated(work.id, "work overdue", Some(date(2026, 11, 30))),
+        dated(ListId(Uuid::new_v4()), "orphan today", Some(today)),
+        dated(INBOX, "tomorrow", Some(date(2026, 12, 6))),
+        dated(INBOX, "undated", None),
+        done,
+        deleted,
+    ];
+    app.update(cx, |app, cx| app.save_all(tasks, vec![work], cx));
+
+    assert_eq!(
+        titles(&app, cx),
+        ["work overdue", "inbox today", "orphan today"]
+    );
+    assert_eq!(today_count(&app, cx), "✓ 3 tasks");
+    let tray = crate::notify::due_count(&all(&app, cx), today);
+    assert_eq!(tray, 3, "the Today count matches the tray count");
+}
+
+#[gpui::test]
+fn adding_in_today_puts_the_task_in_inbox_due_today(cx: &mut TestAppContext) {
+    let (app, cx) = start(cx);
+    add_task(cx, "call mom");
+    let added = task(&app, cx, "call mom");
+    assert_eq!(added.list_id, INBOX);
+    assert_eq!(added.due, Some(date(2026, 12, 5)));
+    assert_eq!(titles(&app, cx), ["call mom"]);
+    assert_eq!(today_count(&app, cx), "✓ 1 task");
+    cx.simulate_keystrokes("secondary-2");
+    assert_eq!(titles(&app, cx), ["call mom"]);
+}
+
+#[gpui::test]
+fn completing_a_task_in_today_removes_it_from_the_view(cx: &mut TestAppContext) {
+    let (app, cx) = start(cx);
+    add_task(cx, "a");
+    add_task(cx, "b");
+    assert_eq!(selected_title(&app, cx).as_deref(), Some("b"));
+    cx.simulate_keystrokes("space");
+    assert!(task(&app, cx, "b").done);
+    assert_eq!(titles(&app, cx), ["a"]);
+}
+
+#[gpui::test]
+fn today_cannot_be_renamed_or_deleted(cx: &mut TestAppContext) {
+    let (app, cx) = start(cx);
+    add_task(cx, "a");
+    cx.simulate_keystrokes("secondary-r");
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("enter secondary-shift-backspace");
+    assert_eq!(current(&app, cx), View::Today);
+    assert_eq!(lists(&app, cx), Vec::<List>::new());
+    assert_eq!(titles(&app, cx), ["a"]);
+    assert!(!task(&app, cx, "a").deleted);
+}
+
+#[gpui::test]
+fn today_rolls_over_at_midnight_on_the_hub_tick(cx: &mut TestAppContext) {
+    let (app, cx) = start(cx);
+    let tomorrow = dated(INBOX, "tomorrow", Some(date(2026, 12, 6)));
+    app.update(cx, |app, cx| app.save(tomorrow, cx));
+    assert_eq!(titles(&app, cx), Vec::<String>::new());
+
+    app.update(cx, |app, _| {
+        app.now = || date(2026, 12, 6).and_hms_opt(0, 0, 30).unwrap();
+    });
+    hub(&app, cx).update(cx, |_, cx| cx.emit(crate::hub::HubEvent::Tick));
+    assert_eq!(titles(&app, cx), ["tomorrow"]);
 }
