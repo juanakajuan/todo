@@ -32,14 +32,13 @@ final class EndToEndTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Today"].exists)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Overdue'")).firstMatch.exists)
 
-        let quickAdd = app.textFields["quickAdd"]
-        quickAdd.tap()
+        let quickAdd = app.openAddTask()
         quickAdd.typeText("Added in the app\n")
         quickAdd.typeText("Second quick add\n")
         XCTAssertTrue(app.staticTexts["Second quick add"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.keyboards.count > 0, "submit should keep the keyboard up")
         shot("2-tasks-keyboard")
-        app.navigationBars.firstMatch.tap()
+        app.buttons["doneAdding"].tap()
         shot("2-tasks")
 
         app.staticTexts["Buy oat milk"].tap()

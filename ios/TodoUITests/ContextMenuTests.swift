@@ -36,11 +36,9 @@ final class ContextMenuTests: XCTestCase {
     @MainActor
     func testTaskMenuOffersDoneDueEditAndDelete() throws {
         app.staticTexts["Inbox"].tap()
-        let quickAdd = app.textFields["quickAdd"]
-        XCTAssertTrue(quickAdd.waitForExistence(timeout: 5))
-        quickAdd.tap()
+        let quickAdd = app.openAddTask()
         quickAdd.typeText("Water plants\n")
-        app.navigationBars.firstMatch.tap()
+        app.buttons["doneAdding"].tap()
 
         let title = app.staticTexts["Water plants"]
         XCTAssertTrue(title.waitForExistence(timeout: 3))

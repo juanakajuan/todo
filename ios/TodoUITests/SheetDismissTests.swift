@@ -36,11 +36,9 @@ final class SheetDismissTests: XCTestCase {
     @MainActor
     func testEditTaskStaysOpenOnSwipeDownWithUnsavedEdits() throws {
         app.staticTexts["Inbox"].tap()
-        let quickAdd = app.textFields["quickAdd"]
-        XCTAssertTrue(quickAdd.waitForExistence(timeout: 5))
-        quickAdd.tap()
+        let quickAdd = app.openAddTask()
         quickAdd.typeText("Call mum\n")
-        app.navigationBars.firstMatch.tap()
+        app.buttons["doneAdding"].tap()
 
         let edit = app.navigationBars["Edit Task"]
         app.staticTexts["Call mum"].tap()

@@ -17,7 +17,7 @@ Give an undone task a due date (see `due-dates.md`).
 ## Driving it with verify-ios.sh
 
 ```bash
-$V tap cell:Inbox; $V type id:quickAdd 'Water plants\n'
+$V tap cell:Inbox; $V tap id:addTask; $V type id:quickAdd 'Water plants\n'
 $V reveal 'cell:Water plants' trailing; $V tap button:Due; $V tap button:Today
 $V wait sb:Allow 15; $V shot reminder-prompt; $V tap sb:Allow
 sleep 3; $V banners         # TODO, now, Water plants, Inbox · due today
