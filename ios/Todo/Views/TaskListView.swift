@@ -195,9 +195,16 @@ struct TaskRow: View {
                 if due != nil || list != nil {
                     HStack(spacing: 8) {
                         if let due {
-                            Label(due.text, systemImage: "calendar")
-                                .labelStyle(MetaLabelStyle())
-                                .foregroundStyle(color(due.urgency))
+                            HStack(spacing: 4) {
+                                Label(due.text, systemImage: "calendar")
+                                    .labelStyle(MetaLabelStyle())
+                                    .foregroundStyle(color(due.urgency))
+                                if let recurrence = task.recurrence {
+                                    Image(systemName: "repeat")
+                                        .foregroundStyle(Theme.success)
+                                        .accessibilityLabel("Repeats \(recurrence.title.lowercased())")
+                                }
+                            }
                         }
                         Spacer(minLength: 0)
                         if let list { listLabelView(list) }
