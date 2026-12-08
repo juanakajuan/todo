@@ -815,3 +815,26 @@ fn today_rolls_over_at_midnight_on_the_hub_tick(cx: &mut TestAppContext) {
     hub(&app, cx).update(cx, |_, cx| cx.emit(crate::hub::HubEvent::Tick));
     assert_eq!(titles(&app, cx), ["tomorrow"]);
 }
+
+#[test]
+fn a_task_row_names_its_list_in_today_and_in_another_lists_view() {
+    use crate::{home, list_label};
+    let list = View::List;
+    let lists = [List::new("Work")];
+    assert_eq!(list_label(INBOX, list(INBOX)), None, "same list: redundant");
+    assert_eq!(list_label(lists[0].id, list(lists[0].id)), None);
+    assert_eq!(list_label(lists[0].id, list(INBOX)), Some(lists[0].id));
+    assert_eq!(list_label(INBOX, list(lists[0].id)), Some(INBOX));
+    let gone = home(ListId(Uuid::new_v4()), &lists);
+    assert_eq!(
+        list_label(gone, list(lists[0].id)),
+        Some(INBOX),
+        "missing list reads as Inbox"
+    );
+    assert_eq!(
+        list_label(INBOX, View::Today),
+        Some(INBOX),
+        "Today names every list"
+    );
+    assert_eq!(list_label(lists[0].id, View::Today), Some(lists[0].id));
+}
