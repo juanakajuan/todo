@@ -4,7 +4,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 
 ## Baseline preconditions
 
-- Start with `$V up` (or `$V up --sync` for the sync feature). The app opens on an empty local database: sidebar `Today`, `Inbox`, heading `Today`, text `No tasks`, browsing mode. Recipes that start in Inbox press `$V key ctrl+2` first (except `today.md`).
+- Start with `$V up` (or `$V up --sync` for the sync feature). The app opens on an empty local database: sidebar `Today`, `Inbox`, heading `Today`, the closed `Add task` row, browsing mode. Recipes that start in Inbox press `$V key ctrl+2` first (except `today.md`).
 - Run `$V doctor` and require every line to be `ok`.
 - Never drive an instance that this run did not start. Never set `TODO_SERVER_URL` to the real server.
 

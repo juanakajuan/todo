@@ -16,7 +16,7 @@ In a task list, swipe a task left and tap the orange `Due` action. Or tap the ta
 ## Driving it with verify-ios.sh
 
 ```bash
-$V tap cell:Inbox; $V type id:quickAdd 'Water plants\n'
+$V tap cell:Inbox; $V tap id:addTask; $V type id:quickAdd 'Water plants\n'
 $V reveal 'cell:Water plants' trailing; $V tap button:Due; $V tap button:Today
 $V wait sb:Allow 15; $V tap sb:Allow    # the first due date asks for notifications (see reminders.md)
 $V shot due-today

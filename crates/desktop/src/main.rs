@@ -198,7 +198,7 @@ impl TodoApp {
             }
         })
         .detach();
-        let add_input = cx.new(|cx| TextInput::new("Add a task", "", cx));
+        let add_input = cx.new(|cx| TextInput::new("Task name", "", cx));
         cx.subscribe_in(
             &add_input,
             window,
@@ -332,9 +332,15 @@ impl TodoApp {
     }
 
     fn focus_add(&mut self, _: &FocusAdd, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_add(window, cx);
+    }
+
+    /// Turns the Add task row at the end of the view into the new-task input, and scrolls to it.
+    fn open_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_edit(true, window, cx);
         self.mode = Mode::Adding;
         window.focus(&self.add_input.focus_handle(cx));
+        self.task_scroll.scroll_to_item(self.tasks.len());
         cx.notify();
     }
 
@@ -360,9 +366,8 @@ impl TodoApp {
         };
         self.selected = Some(task.id);
         self.save(task, cx);
-        if let Some(ix) = self.selected_index() {
-            self.task_scroll.scroll_to_item(ix);
-        }
+        // The input stays open for the next task, so it stays in view.
+        self.task_scroll.scroll_to_item(self.tasks.len());
     }
 
     fn title(&self, view: View) -> &str {
@@ -888,7 +893,7 @@ impl TodoApp {
             )
     }
 
-    /// The header, the add input and the rows share one centered `column`. The scroll area
+    /// The header, the rows and the Add task row share one centered `column`. The scroll area
     /// spans the whole pane, so the wheel works in the margins and the scrollbar sits at the
     /// pane's right edge.
     fn render_tasks(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -905,29 +910,6 @@ impl TodoApp {
             .py_4()
             .child(column("header").child(self.render_header(theme)))
             .child(
-                column("add").child(
-                    div()
-                        .px_3()
-                        .py_2()
-                        .rounded_md()
-                        .bg(theme.surface)
-                        .border_1()
-                        .border_color(if matches!(self.mode, Mode::Adding) {
-                            theme.accent
-                        } else {
-                            theme.border
-                        })
-                        .child(self.add_input.clone()),
-                ),
-            )
-            .when(self.tasks.is_empty(), |d| {
-                d.child(
-                    column("empty")
-                        .text_color(theme.text_muted)
-                        .child("No tasks"),
-                )
-            })
-            .child(
                 div()
                     .flex_1()
                     .min_h_0()
@@ -941,13 +923,56 @@ impl TodoApp {
                             .flex_col()
                             .overflow_y_scroll()
                             .track_scroll(&self.task_scroll)
-                            // One child per task: `scroll_to_item` indexes these.
+                            // One child per task, then the Add task row at index
+                            // `tasks.len()`: `scroll_to_item` indexes these.
                             .children(self.tasks.iter().enumerate().map(|(ix, task)| {
                                 column("row").child(self.render_task(ix, task, now, cx))
-                            })),
+                            }))
+                            .child(column("add").child(self.render_add(cx))),
                     )
                     .children(task_bar),
             )
+    }
+
+    /// The last row of every view: an accent plus and a muted "Add task" that a click turns
+    /// into the new-task input in place. The icon and text sit where a task's checkbox and
+    /// title do, and the border is always drawn, so opening it moves nothing.
+    fn render_add(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let adding = matches!(self.mode, Mode::Adding);
+        div()
+            .id("add-task")
+            .debug_selector(|| "add-task".into())
+            .flex()
+            .items_center()
+            .gap(px(ROW_GAP))
+            .px(px(ROW_PAD))
+            .py_2()
+            .rounded_md()
+            .border_1()
+            .border_color(if adding {
+                theme.accent
+            } else {
+                gpui::transparent_black()
+            })
+            .when(adding, |d| d.bg(theme.surface))
+            .when(!adding, |d| {
+                d.cursor_pointer()
+                    .hover(|s| s.bg(theme.surface_hover))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_add(window, cx)))
+            })
+            .child(
+                svg()
+                    .path(assets::PLUS)
+                    .size(px(CHECK))
+                    .flex_none()
+                    .text_color(theme.accent),
+            )
+            .child(if adding {
+                div().flex_1().min_w_0().child(self.add_input.clone())
+            } else {
+                div().text_color(theme.text_muted).child("Add task")
+            })
     }
 
     /// The line under the title: the due label on the left, the list label on the right, or the
@@ -1095,10 +1120,6 @@ impl TodoApp {
         now: NaiveDateTime,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        // The divider starts under the title: row padding + checkbox + gap.
-        const CHECK: f32 = 18.;
-        const GAP: f32 = 12.;
-        const PAD: f32 = 12.;
         let theme = cx.theme();
         let id = task.id;
         let selected = self.selected == Some(id);
@@ -1127,8 +1148,8 @@ impl TodoApp {
                 div()
                     .flex()
                     .items_start()
-                    .gap(px(GAP))
-                    .px(px(PAD))
+                    .gap(px(ROW_GAP))
+                    .px(px(ROW_PAD))
                     .py_2()
                     .child(
                         div()
@@ -1166,9 +1187,14 @@ impl TodoApp {
                             .children(meta),
                     ),
             )
-            .when(ix + 1 < self.tasks.len(), |d| {
-                d.child(div().h(px(1.)).ml(px(PAD + CHECK + GAP)).bg(theme.border))
-            })
+            // The divider starts under the title. Every task has one, since the Add task row
+            // follows the last.
+            .child(
+                div()
+                    .h(px(1.))
+                    .ml(px(ROW_PAD + CHECK + ROW_GAP))
+                    .bg(theme.border),
+            )
     }
 }
 
@@ -1224,6 +1250,12 @@ const SIDEBAR_HIDDEN: &str = "sidebar_hidden";
 struct AppHub(Entity<Hub>);
 
 impl Global for AppHub {}
+
+/// A task row's horizontal padding, its checkbox's size and the gap after it. The Add task
+/// row uses the same, so its text lines up with the titles.
+const ROW_PAD: f32 = 12.;
+const CHECK: f32 = 18.;
+const ROW_GAP: f32 = 12.;
 
 /// The widest the task column grows, gutters included. A narrower pane gets a full-width column.
 const COLUMN_MAX_WIDTH: f32 = 832.;

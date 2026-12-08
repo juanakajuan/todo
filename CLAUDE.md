@@ -66,7 +66,8 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - `TodoApp` is only the view. It is built from the hub's `Arc<Mutex<Store>>`, reloads on `HubEvent::Synced` and `HubEvent::Tick`, and calls `Hub::edited` after each save.
 - The window title is `Todo` and the app id is `todo`, which matches `packaging/arch/todo.desktop`. Both are set after the window is created, because GPUI's Wayland backend ignores them in `WindowOptions`.
 - `input.rs` is the text input, ported from GPUI's example.
-- The task list and the sidebar's lists each scroll in an `overflow_y_scroll` container with a `ScrollHandle` (`task_scroll`, `sidebar_scroll`). Keyboard selection, adding a task and `Space` call `scroll_to_item`, so the selected task stays in view. GPUI's `div` draws no scrollbar, so `scrollbar` overlays a thumb whose geometry comes from the pure `thumb` function.
+- Every view's task list ends in an "Add task" row (`render_add`), the scroll container's last child at index `tasks.len()`. A click or `secondary-n` (`open_add`) turns it into the add input in place (`Mode::Adding`). Enter adds the task and keeps the input open; Escape closes it.
+- The task list and the sidebar's lists each scroll in an `overflow_y_scroll` container with a `ScrollHandle` (`task_scroll`, `sidebar_scroll`). Keyboard selection, adding a task and `Space` call `scroll_to_item`, so the selected task, or the open add input, stays in view. GPUI's `div` draws no scrollbar, so `scrollbar` overlays a thumb whose geometry comes from the pure `thumb` function.
 
 **Toolbar**
 - A bar across the top of the window: the sidebar toggle (`secondary-\`), then back (`secondary-[`) and forward (`secondary-]`). A button with nothing to go to is dim and does nothing.
@@ -131,6 +132,7 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - `TaskItem.setDone` follows `Task::complete`: a repeating task moves to its next occurrence instead of being checked off. The Due and Edit sheets have a Repeat menu (Never, Daily, Weekly, Monthly on the due day, plus any repeat set on the desktop). A repeating row shows a `repeat` symbol in `Theme.success`.
 - Today is a `ListRef` case, like `.inbox`, and the launch screen: `RootView` starts its `NavigationStack` path at `[.today]`, so Back reaches Lists. It shows `dueNow` (the widget's rule), adds tasks to Inbox due today, and recomputes the day on scene activation and `.NSCalendarDayChanged`.
 - `TodoStore.didChange` runs after any save that changed something, whether a local edit or a sync merge. It reloads the widget timelines and replans reminders.
+- Each task list ends in an "Add task" row (`addTask`). A tap turns it into the `quickAdd` field in place. Return adds the task and keeps the field and keyboard up; the nav-bar Done (`doneAdding`), or anything else that takes focus, closes it.
 - Sheets close one of two ways. Edit Task holds a draft: Cancel and Save, and `interactiveDismissDisabled` blocks a swipe-down while the draft has changes. Due and Settings apply at once: a Due day pick applies and closes, the time applies and stays open (Done closes), and Settings saves the URL whenever the sheet closes, by Done or by swipe-down.
 - The SwiftData store lives in the App Group (`Storage.appContainer`). If the group is unavailable, it falls back to SwiftData's default location.
 

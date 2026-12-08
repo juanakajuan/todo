@@ -14,6 +14,8 @@ struct TaskListView: View {
     @State private var today = CalendarDay(Date())
     @State private var editing: TaskItem?
     @State private var dueTarget: TaskItem?
+    /// The Add task row at the end of the list is open as the new-task field.
+    @State private var adding = false
     @FocusState private var quickAddFocused: Bool
 
     private var liveLists: [TaskList] { allLists.filter { !$0.deleted } }
@@ -40,15 +42,17 @@ struct TaskListView: View {
             list(tasks, now: timeline.date)
         }
         .tracksToday($today)
-        .overlay {
-            if tasks.isEmpty {
-                ContentUnavailableView("No Tasks", systemImage: "checklist")
-            }
-        }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.large)
         .refreshable { await sync.sync() }
-        .safeAreaInset(edge: .bottom) { quickAdd }
+        .toolbar {
+            if adding {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { quickAddFocused = false }
+                        .accessibilityIdentifier("doneAdding")
+                }
+            }
+        }
         .sheet(item: $editing) { EditTaskSheet(task: $0) }
         .sheet(item: $dueTarget) { DueSheet(task: $0) }
         .onChange(of: exists) { _, exists in
@@ -81,6 +85,7 @@ struct TaskListView: View {
                             dueButton(task).tint(Theme.warning)
                         }
                 }
+                addRow.listRowBackground(Theme.surface)
             } header: {
                 if ref == .today {
                     Text("✓ \(tasks.count) \(tasks.count == 1 ? "task" : "tasks")")
@@ -112,22 +117,51 @@ struct TaskListView: View {
         return .list(liveLists.first { $0.id == id }?.name ?? "")
     }
 
-    private var quickAdd: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "plus.circle.fill").foregroundStyle(Theme.accent).font(.title3)
-            TextField("New task", text: $draft)
-                .focused($quickAddFocused)
-                .submitLabel(.send)
-                .onSubmit(submit)
-                .accessibilityIdentifier("quickAdd")
+    /// The last row of every list: an accent plus and a muted "Add task". A tap turns it into
+    /// the new-task field in place; it closes when the field loses focus, as Done does.
+    @ViewBuilder
+    private var addRow: some View {
+        if adding {
+            HStack(spacing: 12) {
+                addIcon
+                TextField("Task name", text: $draft)
+                    .focused($quickAddFocused)
+                    .submitLabel(.done)
+                    .onSubmit(submit)
+                    .accessibilityIdentifier("quickAdd")
+                    .onAppear { quickAddFocused = true }
+            }
+            .listRowSeparatorTint(Theme.border)
+            .onChange(of: quickAddFocused) { _, focused in
+                if !focused { adding = false }
+            }
+        } else {
+            Button {
+                adding = true
+            } label: {
+                HStack(spacing: 12) {
+                    addIcon
+                    Text("Add task").foregroundStyle(Theme.textMuted)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("addTask")
+            .listRowSeparatorTint(Theme.border)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Theme.surface, in: Capsule())
-        .overlay(Capsule().stroke(Theme.border))
-        .padding(.horizontal)
-        .padding(.vertical, 8)
-        .background(.bar)
+    }
+
+    /// A plus in the space a task row's checkbox takes, so "Add task" lines up with the titles.
+    private var addIcon: some View {
+        Image(systemName: "circle")
+            .font(.title2)
+            .hidden()
+            .overlay {
+                Image(systemName: "plus")
+                    .font(.title3.weight(.medium))
+                    .foregroundStyle(Theme.accent)
+            }
     }
 
     private func submit() {

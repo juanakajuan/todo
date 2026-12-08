@@ -20,7 +20,7 @@ Sync is automatic. The status pill is at the bottom of the Lists screen. Setting
 ```bash
 $V up --sync
 # push
-$V tap cell:Inbox; $V type id:quickAdd 'Buy milk\n'
+$V tap cell:Inbox; $V tap id:addTask; $V type id:quickAdd 'Buy milk\n'
 sleep 3; $V remote | jq -c '.tasks[] | {title, done}'      # {"title":"Buy milk","done":false}
 # pull: a second device writes a list and a task
 source target/verify-ios/main/data/state.env

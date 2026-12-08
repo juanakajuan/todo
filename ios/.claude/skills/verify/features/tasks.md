@@ -12,13 +12,13 @@ The user adds tasks to Inbox or a list with the quick-add field at the bottom, m
 
 ## How to get to it (user POV)
 
-On the Lists screen (Back from Today), tap `Inbox` (or a list). The quick-add field reads "New task".
+On the Lists screen (Back from Today), tap `Inbox` (or a list). The last row reads "Add task"; tapping it opens a field that reads "Task name".
 
 ## Driving it with verify-ios.sh
 
 ```bash
 $V tap cell:Inbox
-$V type id:quickAdd 'Buy milk\n'
+$V tap id:addTask; $V type id:quickAdd 'Buy milk\n'
 $V wait 'text:Buy milk' 5
 $V shot task-add-quickadd
 $V tap 'cell:Buy milk > button:Mark done'
