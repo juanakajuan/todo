@@ -1,6 +1,6 @@
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveTime};
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext, px};
-use todo_core::{INBOX, List, ListId, Task};
+use todo_core::{Due, INBOX, List, ListId, Task};
 use todo_store::Store;
 use uuid::Uuid;
 
@@ -448,6 +448,49 @@ fn the_due_input_starts_with_the_current_date_so_enter_keeps_it(cx: &mut TestApp
     assert_eq!(task(&app, cx, "milk"), before);
 }
 
+fn time(h: u32, m: u32) -> NaiveTime {
+    NaiveTime::from_hms_opt(h, m, 0).unwrap()
+}
+
+#[gpui::test]
+fn a_trailing_time_sets_the_due_time(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["call"]);
+    cx.simulate_keystrokes("j d");
+    cx.simulate_input("fri 9:30am");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        task(&app, cx, "call").due_at(),
+        Some(Due::at(date(2026, 12, 11), time(9, 30)))
+    );
+
+    cx.simulate_keystrokes("d secondary-a");
+    cx.simulate_input("mon");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        task(&app, cx, "call").due_at(),
+        Some(Due::on(date(2026, 12, 7)))
+    );
+}
+
+#[gpui::test]
+fn the_due_input_starts_with_the_current_time_so_enter_keeps_it(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    let mut timed = Task::new(INBOX, "call");
+    timed.set_due(Some(Due::at(date(2026, 12, 9), time(13, 0))));
+    app.update(cx, |app, cx| app.save(timed, cx));
+    let before = task(&app, cx, "call");
+    cx.simulate_keystrokes("j d");
+    app.read_with(cx, |app, cx| match &app.mode {
+        crate::Mode::EditingDue { input, .. } => {
+            assert_eq!(input.read(cx).text(), "2026-12-09 13:00");
+        }
+        _ => unreachable!(),
+    });
+    cx.simulate_keystrokes("enter");
+    assert_eq!(task(&app, cx, "call"), before);
+}
+
 #[gpui::test]
 fn escape_cancels_a_due_edit(cx: &mut TestAppContext) {
     let (app, cx) = launch(cx);
@@ -501,6 +544,46 @@ fn dated_tasks_sort_first_soonest_first_and_done_tasks_last(cx: &mut TestAppCont
             "e done"
         ]
     );
+}
+
+#[gpui::test]
+fn within_a_day_timed_tasks_sort_first_in_time_order(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    let tasks = [
+        ("a untimed", None),
+        ("b 1pm", Some(time(13, 0))),
+        ("c 9am", Some(time(9, 0))),
+    ]
+    .map(|(title, at)| {
+        let mut t = Task::new(INBOX, title);
+        t.set_due(Some(Due {
+            date: date(2026, 12, 6),
+            time: at,
+        }));
+        t
+    });
+    app.update(cx, |app, cx| app.save_all(tasks.to_vec(), Vec::new(), cx));
+    assert_eq!(titles(&app, cx), ["c 9am", "b 1pm", "a untimed"]);
+}
+
+#[gpui::test]
+fn a_timed_task_notifies_at_its_time_with_the_time_in_the_body(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["call"]);
+    cx.simulate_keystrokes("j d");
+    cx.simulate_input("today 11am");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        hub(&app, cx).read_with(cx, |hub, _| hub.due_notices()),
+        Vec::new()
+    );
+
+    hub(&app, cx).update(cx, |hub, _| {
+        hub.now = || date(2026, 12, 5).and_hms_opt(11, 0, 0).unwrap();
+    });
+    let sent = hub(&app, cx).read_with(cx, |hub, _| hub.due_notices());
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].body, "Inbox · due 11 AM");
 }
 
 #[gpui::test]

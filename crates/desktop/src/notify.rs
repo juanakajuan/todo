@@ -1,7 +1,10 @@
 use chrono::{NaiveDate, NaiveDateTime, Timelike};
-use todo_core::{Task, TaskId};
+use todo_core::{Due, Task, TaskId};
 
-/// Local hour from which a task due today (or earlier) is announced.
+use crate::due::time_label;
+
+/// Local hour from which a date-only task due today (or earlier) is announced.
+/// A timed task is announced at its time instead.
 pub const NOTIFY_HOUR: u32 = 9;
 /// More pending tasks than this collapse into one summary notification.
 pub const MAX_INDIVIDUAL: usize = 3;
@@ -58,21 +61,30 @@ pub fn due_count(tasks: &[Task], today: NaiveDate) -> usize {
     tasks.iter().filter(|t| is_due(t, today)).count()
 }
 
-/// Live, undone tasks due today or earlier, from `NOTIFY_HOUR` on, whose (task, due date)
-/// pair `is_new` accepts. `is_new` is called at most once per candidate and may record
-/// the pair, so it only sees tasks that would otherwise be announced.
+/// A timed due is announced once its time comes. A date-only one is announced from
+/// `NOTIFY_HOUR` on any day from its date on, so nothing wakes anyone at night.
+fn is_announced(due: Due, now: NaiveDateTime) -> bool {
+    match due.time {
+        Some(time) => due.date.and_time(time) <= now,
+        None => due.date <= now.date() && now.hour() >= NOTIFY_HOUR,
+    }
+}
+
+/// Live, undone tasks whose due `is_announced`, whose (task, due) pair `is_new`
+/// accepts. `is_new` is called at most once per candidate and may record the pair, so it
+/// only sees tasks that would otherwise be announced.
 pub fn notifiable(
     tasks: &[Task],
     now: NaiveDateTime,
-    mut is_new: impl FnMut(TaskId, NaiveDate) -> bool,
+    mut is_new: impl FnMut(TaskId, Due) -> bool,
 ) -> Vec<&Task> {
-    if now.hour() < NOTIFY_HOUR {
-        return Vec::new();
-    }
     tasks
         .iter()
-        .filter(|t| is_due(t, now.date()))
-        .filter(|t| is_new(t.id, t.due.expect("filtered on due")))
+        .filter(|t| !t.done && !t.deleted)
+        .filter_map(|t| t.due_at().map(|due| (t, due)))
+        .filter(|(_, due)| is_announced(*due, now))
+        .filter(|(t, due)| is_new(t.id, *due))
+        .map(|(t, _)| t)
         .collect()
 }
 
@@ -103,7 +115,11 @@ pub fn notices<'a>(
             body: format!(
                 "{} · {}",
                 list_name(t),
-                if overdue(t) { "overdue" } else { "due today" }
+                match t.due_time {
+                    _ if overdue(t) => "overdue".to_owned(),
+                    Some(time) => format!("due {}", time_label(time)),
+                    None => "due today".to_owned(),
+                }
             ),
         })
         .collect()
@@ -148,7 +164,13 @@ mod tests {
         pending.iter().map(|t| t.title.clone()).collect()
     }
 
-    fn all_new(_: TaskId, _: NaiveDate) -> bool {
+    fn timed(title: &str, day: u32, hour: u32, min: u32) -> Task {
+        let mut t = Task::new(INBOX, title);
+        t.set_due(Some(Due::at(d(day), at(day, hour, min).time())));
+        t
+    }
+
+    fn all_new(_: TaskId, _: Due) -> bool {
         true
     }
 
@@ -161,6 +183,68 @@ mod tests {
         );
         assert_eq!(notifiable(&tasks, at(5, 9, 0), all_new).len(), 2);
         assert_eq!(notifiable(&tasks, at(5, 23, 30), all_new).len(), 2);
+    }
+
+    #[test]
+    fn a_timed_task_notifies_at_its_time_not_at_nine() {
+        let tasks = [timed("early", 5, 7, 30), timed("late", 5, 13, 0)];
+        assert_eq!(
+            titles(&notifiable(&tasks, at(5, 7, 29), all_new)),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            titles(&notifiable(&tasks, at(5, 7, 30), all_new)),
+            ["early"]
+        );
+        assert_eq!(
+            titles(&notifiable(&tasks, at(5, 12, 59), all_new)),
+            ["early"]
+        );
+        assert_eq!(
+            titles(&notifiable(&tasks, at(5, 13, 0), all_new)),
+            ["early", "late"]
+        );
+        assert_eq!(
+            titles(&notifiable(&tasks, at(4, 23, 0), all_new)),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_timed_task_from_an_earlier_day_is_notifiable_at_any_hour() {
+        let tasks = [
+            timed("yesterday", 4, 22, 0),
+            task("undated-time", Some(d(4))),
+        ];
+        assert_eq!(
+            titles(&notifiable(&tasks, at(5, 1, 0), all_new)),
+            ["yesterday"]
+        );
+    }
+
+    #[test]
+    fn a_new_due_time_rearms_the_notification() {
+        let mut task = timed("a", 5, 10, 0);
+        let mut seen = HashSet::new();
+        let mut run = |t: &Task| {
+            let tasks = [t.clone()];
+            notifiable(&tasks, at(5, 20, 0), |id, due| seen.insert((id, due))).len()
+        };
+        assert_eq!(run(&task), 1);
+        assert_eq!(run(&task), 0);
+        task.due_time = Some(at(5, 11, 0).time());
+        assert_eq!(run(&task), 1);
+    }
+
+    #[test]
+    fn a_timed_notice_says_its_time() {
+        let tasks = [timed("call", 5, 13, 30), timed("late", 4, 13, 0)];
+        let pending: Vec<&Task> = tasks.iter().collect();
+        let bodies: Vec<String> = notices(&pending, d(5), |_| "Inbox")
+            .into_iter()
+            .map(|n| n.body)
+            .collect();
+        assert_eq!(bodies, ["Inbox · due 1:30 PM", "Inbox · overdue"]);
     }
 
     #[test]

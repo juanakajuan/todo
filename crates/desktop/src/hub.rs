@@ -19,7 +19,7 @@ use crate::{
 
 const SYNC_INTERVAL: Duration = Duration::from_secs(30);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
-const NOTIFY_INTERVAL: Duration = Duration::from_secs(60);
+const NOTIFY_INTERVAL: Duration = Duration::from_mins(1);
 const TRAY_POLL: Duration = Duration::from_millis(150);
 
 #[derive(Debug, Clone, Copy)]
@@ -28,6 +28,8 @@ pub enum HubEvent {
     Synced,
     /// The tray asked for the window.
     ShowRequested,
+    /// The clock moved on. An open view redraws, so a timed task turns overdue on time.
+    Tick,
 }
 
 pub struct Hub {
@@ -130,7 +132,7 @@ impl Hub {
         }
     }
 
-    /// Notices for tasks that became notifiable since the last call. Each (task, due date)
+    /// Notices for tasks that became notifiable since the last call. Each (task, due)
     /// pair is recorded as it is returned, so a second call returns nothing for it.
     pub fn due_notices(&self) -> Vec<Notice> {
         let now = (self.now)();
@@ -154,8 +156,9 @@ impl Hub {
     fn start_notifier(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
-                let Ok(notices) = this.read_with(cx, |hub, _| {
+                let Ok(notices) = this.update(cx, |hub, cx| {
                     hub.update_tray();
+                    cx.emit(HubEvent::Tick);
                     hub.due_notices()
                 }) else {
                     return;
