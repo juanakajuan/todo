@@ -1,3 +1,4 @@
+mod assets;
 mod due;
 mod hub;
 mod input;
@@ -12,7 +13,7 @@ use due::{DueError, Urgency, label, parse_due};
 use gpui::{
     Action, App, Application, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable, Global,
     Hsla, KeyBinding, Pixels, ScrollHandle, Subscription, Window, WindowBounds, WindowOptions,
-    actions, div, prelude::*, px, size,
+    actions, div, prelude::*, px, size, svg,
 };
 use hub::{Hub, HubEvent, load};
 use input::{InputEvent, TextInput};
@@ -130,6 +131,15 @@ fn home(list_id: ListId, lists: &[List]) -> ListId {
         list_id
     } else {
         INBOX
+    }
+}
+
+/// The list to name on a task's row: its home list, unless the view is already that list.
+/// A list view never shows it; Today, which gathers every list, always does.
+fn list_label(home: ListId, view: View) -> Option<ListId> {
+    match view {
+        View::Today => Some(home),
+        View::List(id) => (home != id).then_some(home),
     }
 }
 
@@ -770,7 +780,6 @@ impl TodoApp {
                             .size_full()
                             .flex()
                             .flex_col()
-                            .gap_2()
                             .overflow_y_scroll()
                             .track_scroll(&self.task_scroll)
                             .children(
@@ -782,6 +791,91 @@ impl TodoApp {
                     )
                     .children(task_bar),
             )
+    }
+
+    /// The line under the title: the due label on the left, the list label on the right, or the
+    /// due editor while it is open. `None` when there is nothing to show.
+    fn render_meta(
+        &self,
+        task: &Task,
+        today: chrono::NaiveDate,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Div> {
+        let theme = cx.theme();
+        let id = task.id;
+        let list = list_label(home(task.list_id, &self.lists), self.current);
+        let due = task.due.map(|due| {
+            let (text, urgency) = label(due, today);
+            let color = match urgency {
+                _ if task.done => theme.text_muted,
+                Urgency::Overdue => theme.danger,
+                Urgency::Today => theme.accent,
+                Urgency::Later => theme.text_muted,
+            };
+            (text, color)
+        });
+        match &self.mode {
+            Mode::EditingDue {
+                id: editing,
+                input,
+                error,
+                ..
+            } if *editing == id => Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w(px(240.))
+                    .child(input.clone())
+                    .children(error.as_ref().map(|e| {
+                        div()
+                            .text_sm()
+                            .text_color(theme.danger)
+                            .child(e.to_string())
+                    })),
+            ),
+            _ if due.is_some() || list.is_some() => Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_sm()
+                    .child(div().children(due.map(|(text, color)| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_color(color)
+                            .child(
+                                svg()
+                                    .path(assets::CALENDAR)
+                                    .size(px(14.))
+                                    .flex_none()
+                                    .text_color(color),
+                            )
+                            .child(text)
+                    })))
+                    .children(list.map(|list| {
+                        let mark = if list == INBOX {
+                            svg()
+                                .path(assets::INBOX)
+                                .size(px(14.))
+                                .flex_none()
+                                .text_color(theme.text_muted)
+                                .into_any_element()
+                        } else {
+                            div().child("#").into_any_element()
+                        };
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_color(theme.text_muted)
+                            .child(mark)
+                            .child(self.title(View::List(list)).to_owned())
+                    })),
+            ),
+            _ => None,
+        }
     }
 
     /// The view's title. Today adds its icon and a muted count of its tasks.
@@ -835,22 +929,24 @@ impl TodoApp {
         today: chrono::NaiveDate,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        // The divider starts under the title: row padding + checkbox + gap.
+        const CHECK: f32 = 18.;
+        const GAP: f32 = 12.;
+        const PAD: f32 = 12.;
         let theme = cx.theme();
         let id = task.id;
+        let selected = self.selected == Some(id);
+        let meta = self.render_meta(task, today, cx);
         div()
             .id(ix)
             .flex()
-            .items_center()
-            .gap_3()
-            .px_3()
-            .py_2()
+            .flex_col()
             .rounded_md()
-            .bg(theme.surface)
             .border_1()
-            .border_color(if self.selected == Some(id) {
+            .border_color(if selected {
                 theme.accent
             } else {
-                theme.border
+                gpui::transparent_black()
             })
             .hover(|s| s.bg(theme.surface_hover))
             .cursor_pointer()
@@ -863,54 +959,49 @@ impl TodoApp {
             }))
             .child(
                 div()
-                    .id("check")
-                    .size_4()
-                    .rounded_sm()
-                    .border_1()
-                    .border_color(theme.accent)
-                    .when(task.done, |d| d.bg(theme.accent))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.selected = Some(id);
-                        this.toggle(id, cx);
-                    })),
-            )
-            .child(match &self.mode {
-                Mode::Editing {
-                    id: editing, input, ..
-                } if *editing == id => div().flex_1().child(input.clone()),
-                _ => div()
-                    .flex_1()
-                    .when(task.done, |d| d.line_through().text_color(theme.text_muted))
-                    .child(task.title.clone()),
-            })
-            .child(match &self.mode {
-                Mode::EditingDue {
-                    id: editing,
-                    input,
-                    error,
-                    ..
-                } if *editing == id => div()
-                    .w(px(240.))
                     .flex()
-                    .flex_col()
-                    .child(input.clone())
-                    .children(error.as_ref().map(|e| {
+                    .items_start()
+                    .gap(px(GAP))
+                    .px(px(PAD))
+                    .py_2()
+                    .child(
                         div()
-                            .text_sm()
-                            .text_color(theme.danger)
-                            .child(e.to_string())
-                    })),
-                _ => div().children(task.due.map(|due| {
-                    let (text, urgency) = label(due, today);
-                    let color = match urgency {
-                        _ if task.done => theme.text_muted,
-                        Urgency::Overdue => theme.danger,
-                        Urgency::Today => theme.accent,
-                        Urgency::Later => theme.text_muted,
-                    };
-                    div().text_sm().text_color(color).child(text)
-                })),
+                            .id("check")
+                            .mt(px(3.))
+                            .size(px(CHECK))
+                            .flex_none()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(theme.accent)
+                            .when(task.done, |d| d.bg(theme.accent))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.selected = Some(id);
+                                this.toggle(id, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(match &self.mode {
+                                Mode::Editing {
+                                    id: editing, input, ..
+                                } if *editing == id => div().child(input.clone()),
+                                _ => div()
+                                    .when(task.done, |d| {
+                                        d.line_through().text_color(theme.text_muted)
+                                    })
+                                    .child(task.title.clone()),
+                            })
+                            .children(meta),
+                    ),
+            )
+            .when(ix + 1 < self.tasks.len(), |d| {
+                d.child(div().h(px(1.)).ml(px(PAD + CHECK + GAP)).bg(theme.border))
             })
     }
 }
@@ -1039,7 +1130,7 @@ fn main() {
     notify::use_bundle_identity();
     let store = Store::open(local_db_path()).expect("open local database");
     let server = server_url();
-    let application = Application::new();
+    let application = Application::new().with_assets(assets::Assets);
     // Clicking the Dock icon, or opening the app again from Spotlight, only sends a reopen
     // event once the window is closed and the app lives on in the tray.
     application.on_reopen(show_window);
