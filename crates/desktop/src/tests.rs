@@ -618,3 +618,19 @@ fn scrollbar_thumb_tracks_the_scroll_position() {
     let (_, tiny) = thumb(px(100.), px(100_000.), px(0.)).unwrap();
     assert_eq!(tiny, px(24.), "a long list keeps a grabbable thumb");
 }
+
+#[test]
+fn a_task_row_names_its_list_only_when_the_view_is_another_list() {
+    use crate::{home, list_label};
+    let lists = [List::new("Work")];
+    assert_eq!(list_label(INBOX, INBOX), None, "same list: redundant");
+    assert_eq!(list_label(lists[0].id, lists[0].id), None);
+    assert_eq!(list_label(lists[0].id, INBOX), Some(lists[0].id));
+    assert_eq!(list_label(INBOX, lists[0].id), Some(INBOX));
+    let gone = home(ListId(Uuid::new_v4()), &lists);
+    assert_eq!(
+        list_label(gone, lists[0].id),
+        Some(INBOX),
+        "missing list reads as Inbox"
+    );
+}
