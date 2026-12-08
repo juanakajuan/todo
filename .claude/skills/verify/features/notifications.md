@@ -1,6 +1,6 @@
 # Notifications
 
-From 09:00 local time, the app announces each live, undone task that is due today or overdue. With 1 to 3 such tasks, it sends one notification each (title, then `<list> · due today` or `overdue`). With more, it sends one summary (`N tasks due`). Each (task, due date) pair is announced once per device, so a new due date announces the task again.
+From 09:00 local time, the app announces each live, undone task that is due today or overdue. A task with a due time is announced at that time instead, at any hour. With 1 to 3 such tasks, it sends one notification each (title, then `<list> · due today`, `due 3:42 PM` or `overdue`). With more, it sends one summary (`N tasks due`). Each (task, due) pair is announced once per device, so a new due date or time announces the task again. The `notified` table keys a timed due as `2026-12-08 15:42`.
 
 ## Sub-features
 

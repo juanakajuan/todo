@@ -28,7 +28,7 @@ final class DueDateTests: XCTestCase {
     func testBothSheetsOfferTheSameChoices() throws {
         openDueSheet()
         let dueChoices = choices()
-        app.buttons["Cancel"].tap()
+        app.buttons["Done"].tap()
 
         openEditSheet()
         XCTAssertEqual(choices(), dueChoices)
@@ -69,6 +69,34 @@ final class DueDateTests: XCTestCase {
         app.buttons["No Due Date"].tap()
         app.buttons["Save"].tap()
         XCTAssertTrue(row.staticTexts["Tomorrow"].waitForNonExistence(timeout: 3))
+    }
+
+    @MainActor
+    func testTimeTurnsOnInTheDueSheetAndStaysOpen() throws {
+        let row = app.cells.containing(.staticText, identifier: "Water plants").firstMatch
+        openDueSheet()
+        XCTAssertFalse(app.switches["dueTimeToggle"].exists, "no time without a date")
+        app.buttons["Today"].tap()
+        XCTAssertTrue(app.navigationBars["Due"].waitForNonExistence(timeout: 3))
+        app.tap()
+        XCTAssertTrue(row.staticTexts["Today"].waitForExistence(timeout: 3))
+
+        openDueSheet()
+        let toggle = app.switches["dueTimeToggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 3))
+        toggle.switches.firstMatch.tap()
+        XCTAssertTrue(app.datePickers["dueTime"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.navigationBars["Due"].exists, "changing the time keeps the sheet open")
+        app.buttons["Done"].tap()
+
+        let timed = NSPredicate(format: "label CONTAINS 'AM' OR label CONTAINS 'PM'")
+        XCTAssertTrue(row.staticTexts.matching(timed).firstMatch.waitForExistence(timeout: 3))
+        XCTAssertFalse(row.staticTexts["Today"].exists)
+
+        openDueSheet()
+        app.switches["dueTimeToggle"].switches.firstMatch.tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(row.staticTexts["Today"].waitForExistence(timeout: 3))
     }
 
     @MainActor

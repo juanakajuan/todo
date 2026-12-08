@@ -161,7 +161,9 @@ final class DriverTests: XCTestCase {
 
     /// `KIND:VALUE`, chained with ` > ` to search inside the previous match.
     /// Kinds: id, label, button, field, text, cell (a title or an index), nav (navigation bar
-    /// button), sb (any springboard element by label or identifier: alerts, home screen, widgets). A bare value means `label:`.
+    /// button), switch (the knob of the Toggle with that identifier; tapping the row's label does
+    /// not flip it), sb (any springboard element by label or identifier: alerts, home screen,
+    /// widgets). A bare value means `label:`.
     @MainActor
     private func query(_ spec: String) -> XCUIElement {
         var scope: XCUIElement = app
@@ -177,6 +179,7 @@ final class DriverTests: XCTestCase {
             case "field": scope = scope.textFields[value].firstMatch
             case "text": scope = scope.staticTexts[value].firstMatch
             case "nav": scope = app.navigationBars.buttons[value].firstMatch
+            case "switch": scope = any.matching(identifier: value).firstMatch.switches.firstMatch
             case "sb":
                 scope = springboard.descendants(matching: .any).matching(
                     NSPredicate(format: "label == %@ OR identifier == %@", value, value)

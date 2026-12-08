@@ -42,7 +42,7 @@ import Testing
         let due = try #require(CalendarDay(text: "2026-12-06"))
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let plan = ReminderPlanner.plan(
-            tasks: [DueTask(id: id, title: "t", listName: "Inbox", due: due)], now: now, ledger: [:])
+            tasks: [DueTask(id: id, title: "t", listName: "Inbox", due: Due(day: due))], now: now, ledger: [:])
         #expect(!plan.reminders.isEmpty)
         #expect(plan.reminders.allSatisfy { $0.id.hasPrefix(ReminderID.taskPrefix(id)) })
     }

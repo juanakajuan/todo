@@ -57,10 +57,11 @@ func fixtureData(_ name: String) throws -> Data {
         let first = snapshot.tasks[0]
         #expect(first.title == "Fixture task")
         #expect(first.due == CalendarDay(year: 2026, month: 12, day: 24))
+        #expect(first.dueTime == ClockTime(hour: 13, minute: 30))
         #expect(first.priority == .high)
         #expect(first.updatedAt.nanosSinceEpoch % 1000 == 307)
         let inbox = snapshot.tasks[1]
-        #expect(inbox.listID == .inbox && inbox.due == nil && inbox.done)
+        #expect(inbox.listID == .inbox && inbox.due == nil && inbox.dueTime == nil && inbox.done)
         #expect(inbox.title == "Café ☕ inbox")
         #expect(snapshot.tasks[2].deleted)
     }
@@ -72,10 +73,13 @@ func fixtureData(_ name: String) throws -> Data {
             updatedAt: Timestamp(nanosSinceEpoch: 1_796_511_403_471_227_000), deleted: false)
         let json = try #require(
             try JSONSerialization.jsonObject(with: JSONEncoder().encode(task)) as? [String: Any])
-        #expect(Set(json.keys) == ["id", "list_id", "title", "notes", "due", "priority", "done", "updated_at", "deleted"])
+        #expect(
+            Set(json.keys)
+                == ["id", "list_id", "title", "notes", "due", "due_time", "priority", "done", "updated_at", "deleted"])
         #expect(json["id"] as? String == "abcdef00-0000-4000-8000-000000000001")
         #expect(json["list_id"] as? String == "5f0c8a1e-2b7d-4c39-9e61-a3d417b0c5e2")
         #expect(json["due"] is NSNull)
+        #expect(json["due_time"] is NSNull)
         #expect(json["priority"] as? String == "medium")
         #expect(json["updated_at"] as? String == "2026-12-05T22:56:43.471227Z")
     }
@@ -85,6 +89,33 @@ func fixtureData(_ name: String) throws -> Data {
         let snapshot = try decoder.decode(Snapshot.self, from: fixtureData("server_snapshot"))
         let again = try decoder.decode(Snapshot.self, from: JSONEncoder().encode(snapshot))
         #expect(again == snapshot)
+    }
+
+    @Test func aTaskFromAnOlderClientHasNoDueTime() throws {
+        let json = """
+            {"id":"11111111-1111-4111-8111-111111111111","list_id":"5f0c8a1e-2b7d-4c39-9e61-a3d417b0c5e2",
+             "title":"t","notes":"","due":"2026-12-24","priority":"none","done":false,
+             "updated_at":"2026-12-05T22:53:45Z","deleted":false}
+            """
+        let task = try JSONDecoder().decode(WireTask.self, from: Data(json.utf8))
+        #expect(task.due == CalendarDay(year: 2026, month: 12, day: 24))
+        #expect(task.dueTime == nil)
+    }
+
+    @Test func dueTimeWritesWhatChronoReads() throws {
+        var task = try JSONDecoder().decode(Snapshot.self, from: fixtureData("server_snapshot")).tasks[0]
+        task.dueTime = ClockTime(hour: 9, minute: 5)
+        let json = try #require(
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(task)) as? [String: Any])
+        #expect(json["due_time"] as? String == "09:05:00")
+    }
+
+    @Test func clockTimeParsesStrictly() {
+        #expect(ClockTime(text: "13:30:00") == ClockTime(hour: 13, minute: 30))
+        #expect(ClockTime(text: "00:00:59")?.text == "00:00:59")
+        for bad in ["24:00:00", "12:60:00", "9:00:00", "13:30", "13:30:00.5", "", "ab:cd:ef"] {
+            #expect(ClockTime(text: bad) == nil, "\(bad)")
+        }
     }
 
     @Test func calendarDayParsesStrictly() {

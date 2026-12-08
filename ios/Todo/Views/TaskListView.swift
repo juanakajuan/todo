@@ -32,10 +32,30 @@ struct TaskListView: View {
 
     var body: some View {
         let tasks = tasks
-        let today = CalendarDay(Date())
+        // Redraws each minute, so a timed task turns overdue when its time passes.
+        TimelineView(.everyMinute) { timeline in
+            list(tasks, now: timeline.date)
+        }
+        .overlay {
+            if tasks.isEmpty {
+                ContentUnavailableView("No Tasks", systemImage: "checklist")
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.large)
+        .refreshable { await sync.sync() }
+        .safeAreaInset(edge: .bottom) { quickAdd }
+        .sheet(item: $editing) { EditTaskSheet(task: $0) }
+        .sheet(item: $dueTarget) { DueSheet(task: $0) }
+        .onChange(of: liveLists.contains { $0.id == ref.id } || ref == .inbox) { _, exists in
+            if !exists { dismiss() }
+        }
+    }
+
+    private func list(_ tasks: [TaskItem], now: Date) -> some View {
         List {
             ForEach(tasks) { task in
-                TaskRow(task: task, today: today, onToggle: { toggle(task) }, onEdit: { editing = task })
+                TaskRow(task: task, now: now, onToggle: { toggle(task) }, onEdit: { editing = task })
                     .listRowBackground(Theme.surface)
                     .contextMenu {
                         doneButton(task)
@@ -54,20 +74,6 @@ struct TaskListView: View {
             }
         }
         .themedList()
-        .overlay {
-            if tasks.isEmpty {
-                ContentUnavailableView("No Tasks", systemImage: "checklist")
-            }
-        }
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.large)
-        .refreshable { await sync.sync() }
-        .safeAreaInset(edge: .bottom) { quickAdd }
-        .sheet(item: $editing) { EditTaskSheet(task: $0) }
-        .sheet(item: $dueTarget) { DueSheet(task: $0) }
-        .onChange(of: liveLists.contains { $0.id == ref.id } || ref == .inbox) { _, exists in
-            if !exists { dismiss() }
-        }
     }
 
     private var quickAdd: some View {
@@ -119,7 +125,7 @@ struct TaskListView: View {
 
 struct TaskRow: View {
     let task: TaskItem
-    let today: CalendarDay
+    let now: Date
     let onToggle: () -> Void
     let onEdit: () -> Void
 
@@ -137,8 +143,8 @@ struct TaskRow: View {
                 Text(task.title)
                     .strikethrough(task.done)
                     .foregroundStyle(task.done ? Theme.textMuted : Theme.text)
-                if let due = task.due {
-                    let label = dueLabel(for: due, today: today)
+                if let due = task.dueAt {
+                    let label = dueLabel(for: due, now: now)
                     Text(label.text)
                         .font(.caption)
                         .foregroundStyle(color(label.urgency))

@@ -9,6 +9,8 @@ final class TaskItem {
     var notes: String
     /// `YYYY-MM-DD`; kept as text so SwiftData doesn't pull a time zone into a date-only value.
     var dueText: String?
+    /// `HH:MM:SS`, only meaningful with `dueText`. Read both through `dueAt`.
+    var dueTimeText: String?
     var priorityRaw: String
     var done: Bool
     var updatedAtNanos: Int64
@@ -20,6 +22,7 @@ final class TaskItem {
         title = wire.title
         notes = wire.notes
         dueText = wire.due?.text
+        dueTimeText = wire.dueTime?.text
         priorityRaw = wire.priority.rawValue
         done = wire.done
         updatedAtNanos = wire.updatedAt.nanosSinceEpoch
@@ -27,8 +30,20 @@ final class TaskItem {
     }
 
     var due: CalendarDay? {
-        get { dueText.flatMap(CalendarDay.init(text:)) }
-        set { dueText = newValue?.text }
+        dueText.flatMap(CalendarDay.init(text:))
+    }
+
+    var dueTime: ClockTime? {
+        dueTimeText.flatMap(ClockTime.init(text:))
+    }
+
+    /// Sets both fields, so a time never outlives its date.
+    var dueAt: Due? {
+        get { due.map { Due(day: $0, time: dueTime) } }
+        set {
+            dueText = newValue?.day.text
+            dueTimeText = newValue?.time?.text
+        }
     }
 
     var priority: Priority {
@@ -44,7 +59,7 @@ final class TaskItem {
     var wire: WireTask {
         WireTask(
             id: WireID(id), listID: WireID(listID), title: title, notes: notes, due: due,
-            priority: priority, done: done, updatedAt: updatedAt, deleted: deleted)
+            dueTime: dueTime, priority: priority, done: done, updatedAt: updatedAt, deleted: deleted)
     }
 
     /// The one way a task becomes done or undone: the app's `TodoStore` and the widget's intent
@@ -71,7 +86,8 @@ final class TaskItem {
         listID = wire.listID.uuid
         title = wire.title
         notes = wire.notes
-        due = wire.due
+        dueText = wire.due?.text
+        dueTimeText = wire.dueTime?.text
         priority = wire.priority
         done = wire.done
         updatedAt = wire.updatedAt

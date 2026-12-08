@@ -7,12 +7,13 @@ private let t0 = Timestamp(nanosSinceEpoch: 1_796_511_403_000_000_000)
 
 private func task(
     _ title: String = "a", listID: WireID = .inbox, notes: String = "", due: CalendarDay? = nil,
-    priority: Priority = .none, done: Bool = false, at: Timestamp = t0, deleted: Bool = false
+    dueTime: ClockTime? = nil, priority: Priority = .none, done: Bool = false, at: Timestamp = t0,
+    deleted: Bool = false
 ) -> WireTask {
     WireTask(
         id: WireID(UUID(uuidString: "00000000-0000-4000-8000-000000000001")!), listID: listID,
-        title: title, notes: notes, due: due, priority: priority, done: done, updatedAt: at,
-        deleted: deleted)
+        title: title, notes: notes, due: due, dueTime: dueTime, priority: priority, done: done,
+        updatedAt: at, deleted: deleted)
 }
 
 @Suite struct MergeTests {
@@ -28,7 +29,7 @@ private func task(
         let day = CalendarDay(year: 2026, month: 12, day: 24)
         let other = WireID(UUID(uuidString: "ffffffff-0000-4000-8000-000000000000")!)
         // Each pair differs only in the named field; the second must win. Order: deleted, done,
-        // priority, title, notes, due, list_id.
+        // priority, title, notes, due, list_id, due_time.
         let pairs: [(String, WireTask, WireTask)] = [
             ("deleted", task(), task(deleted: true)),
             ("done", task(), task(done: true)),
@@ -37,11 +38,23 @@ private func task(
             ("notes", task(notes: "a"), task(notes: "b")),
             ("due", task(), task(due: day)),
             ("list", task(), task(listID: other)),
+            ("due_time", task(due: day), task(due: day, dueTime: ClockTime(hour: 9, minute: 0))),
+            ("due_time order", task(due: day, dueTime: ClockTime(hour: 9, minute: 0)),
+             task(due: day, dueTime: ClockTime(hour: 13, minute: 0))),
         ]
         for (name, lower, higher) in pairs {
             #expect(lower.merged(with: higher) == higher, "\(name)")
             #expect(higher.merged(with: lower) == higher, "\(name)")
         }
+    }
+
+    @Test func listOutranksDueTimeAsInRust() {
+        let day = CalendarDay(year: 2026, month: 12, day: 24)
+        let other = WireID(UUID(uuidString: "ffffffff-0000-4000-8000-000000000000")!)
+        let moved = task(listID: other, due: day)
+        let timed = task(due: day, dueTime: ClockTime(hour: 23, minute: 59))
+        #expect(moved.merged(with: timed) == moved)
+        #expect(timed.merged(with: moved) == moved)
     }
 
     @Test func earlierFieldOutranksLaterOne() {
@@ -67,6 +80,8 @@ private func task(
         let samples = [
             task("a"), task("b"), task("a", done: true), task("a", priority: .high),
             task("a", due: day), task("a", deleted: true), task("é"), task("e"),
+            task("a", due: day, dueTime: ClockTime(hour: 9, minute: 0)),
+            task("a", due: day, dueTime: ClockTime(hour: 13, minute: 30)),
             task("a", at: Timestamp(nanosSinceEpoch: t0.nanosSinceEpoch + 1)),
         ]
         for a in samples {

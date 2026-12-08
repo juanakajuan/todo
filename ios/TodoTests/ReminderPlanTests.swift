@@ -17,7 +17,49 @@ import Testing
     }
 
     func task(_ title: String, due: Int, id: UUID = UUID()) -> DueTask {
-        DueTask(id: id, title: title, listName: "Inbox", due: day(due))
+        DueTask(id: id, title: title, listName: "Inbox", due: Due(day: day(due)))
+    }
+
+    func timed(_ title: String, due: Int, _ hour: Int, _ minute: Int = 0, id: UUID = UUID()) -> DueTask {
+        DueTask(
+            id: id, title: title, listName: "Inbox",
+            due: Due(day: day(due), time: ClockTime(hour: hour, minute: minute)))
+    }
+
+    @Test func aTimedTaskIsScheduledAtItsTimeNotAtNine() {
+        let result = plan([timed("call", due: 5, 13, 30), timed("early", due: 6, 7)], now: at(5, 8))
+        #expect(result.reminders.map(\.fire) == [.at(at(5, 13, 30)), .at(at(6, 7))])
+        #expect(
+            result.reminders[0].body.replacingOccurrences(of: "\u{202F}", with: " ")
+                == "Inbox · due 1:30 PM")
+    }
+
+    @Test func aTimedTaskWhoseTimePassedFiresNowOnce() {
+        let t = timed("call", due: 5, 7)
+        let first = plan([t], now: at(5, 7, 30))
+        #expect(first.reminders.map(\.fire) == [.now])
+        #expect(plan([t], now: at(5, 8), ledger: first.ledger).reminders.isEmpty)
+    }
+
+    @Test func aTimedTaskFromAnEarlierDayFiresNowEvenBeforeNine() {
+        let result = plan([timed("late", due: 4, 22)], now: at(5, 1))
+        #expect(result.reminders.map(\.fire) == [.now])
+        #expect(result.reminders[0].body == "Inbox · overdue")
+    }
+
+    @Test func changingTheTimeRearms() {
+        let id = UUID()
+        let first = plan([timed("a", due: 5, 10, id: id)], now: at(5, 10, 30))
+        #expect(first.reminders.count == 1)
+        let moved = plan([timed("a", due: 5, 11, id: id)], now: at(5, 10, 31), ledger: first.ledger)
+        #expect(moved.reminders.map(\.fire) == [.at(at(5, 11))])
+    }
+
+    @Test func summariesAtDifferentTimesOnOneDayKeepTheirOwnIds() {
+        let tasks = (1...4).map { timed("m\($0)", due: 6, 8) } + (1...4).map { timed("a\($0)", due: 6, 14) }
+        let ids = plan(tasks, now: at(5, 10)).reminders.map(\.id)
+        #expect(ids.count == 2)
+        #expect(Set(ids).count == 2)
     }
 
     func plan(_ tasks: [DueTask], now: Date, ledger: [String: Date] = [:]) -> ReminderPlan {

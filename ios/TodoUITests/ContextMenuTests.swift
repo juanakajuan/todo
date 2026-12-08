@@ -60,7 +60,7 @@ final class ContextMenuTests: XCTestCase {
         title.press(forDuration: 1)
         app.buttons["Due"].tap()
         XCTAssertTrue(app.navigationBars["Due"].waitForExistence(timeout: 3))
-        app.buttons["Cancel"].tap()
+        app.buttons["Done"].tap()
 
         title.press(forDuration: 1)
         app.buttons["Delete"].tap()

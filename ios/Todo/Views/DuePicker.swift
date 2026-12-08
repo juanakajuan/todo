@@ -30,9 +30,12 @@ enum DuePreset: CaseIterable {
 }
 
 /// The one way to set a due date, used by the Due sheet and the Edit sheet. Every choice writes
-/// `due` at once: a preset, a day tapped in the calendar, or No Due Date.
+/// `due` at once: a preset, a day tapped in the calendar, No Due Date, or the time. A day keeps
+/// the time already set. `onPickDay` runs after a day or No Due Date is chosen, so the Due sheet
+/// can close; changing the time leaves it open.
 struct DuePicker: View {
-    @Binding var due: CalendarDay?
+    @Binding var due: Due?
+    var onPickDay: () -> Void = {}
 
     var body: some View {
         let today = CalendarDay(Date())
@@ -40,23 +43,39 @@ struct DuePicker: View {
             ForEach(DuePreset.allCases, id: \.self) { preset in
                 let day = preset.day(from: today)
                 Button {
-                    due = day
+                    pick(day)
                 } label: {
                     HStack {
                         Label(preset.title, systemImage: preset.systemImage)
                         Spacer()
-                        if due == day {
+                        if due?.day == day {
                             Image(systemName: "checkmark").foregroundStyle(Theme.accent)
                         }
                     }
                 }
-                .accessibilityAddTraits(due == day ? .isSelected : [])
+                .accessibilityAddTraits(due?.day == day ? .isSelected : [])
             }
             if due != nil {
-                Button("No Due Date", systemImage: "calendar.badge.minus") { due = nil }
+                Button("No Due Date", systemImage: "calendar.badge.minus") {
+                    due = nil
+                    onPickDay()
+                }
             }
         }
         .listRowBackground(Theme.surface)
+        if let current = due {
+            Section {
+                Toggle(isOn: hasTime(current)) {
+                    Label("Time", systemImage: "clock")
+                }
+                .accessibilityIdentifier("dueTimeToggle")
+                if current.time != nil {
+                    DatePicker("At", selection: time(current), displayedComponents: .hourAndMinute)
+                        .accessibilityIdentifier("dueTime")
+                }
+            }
+            .listRowBackground(Theme.surface)
+        }
         Section {
             DatePicker("Date", selection: calendarDate, displayedComponents: .date)
                 .datePickerStyle(.graphical)
@@ -65,10 +84,35 @@ struct DuePicker: View {
         .listRowBackground(Theme.surface)
     }
 
+    private func pick(_ day: CalendarDay) {
+        due = Due(day: day, time: due?.time)
+        onPickDay()
+    }
+
+    /// Turning the time on starts at the next whole hour, the likeliest next slot.
+    private func hasTime(_ current: Due) -> Binding<Bool> {
+        Binding(
+            get: { current.time != nil },
+            set: { on in
+                due = Due(day: current.day, time: on ? Self.nextHour(after: Date()) : nil)
+            })
+    }
+
+    private func time(_ current: Due) -> Binding<Date> {
+        Binding(
+            get: { current.date() ?? Date() },
+            set: { due = Due(day: current.day, time: ClockTime($0)) })
+    }
+
     /// The calendar shows `due`, or today when there is none. Picking a day sets `due`.
     private var calendarDate: Binding<Date> {
         Binding(
-            get: { due?.date() ?? Date() },
-            set: { due = CalendarDay($0) })
+            get: { due?.day.date() ?? Date() },
+            set: { pick(CalendarDay($0)) })
+    }
+
+    static func nextHour(after now: Date, in calendar: Calendar = .current) -> ClockTime {
+        let hour = calendar.component(.hour, from: now)
+        return ClockTime(hour: min(hour + 1, 23), minute: 0)
     }
 }
