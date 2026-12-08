@@ -838,3 +838,59 @@ fn a_task_row_names_its_list_in_today_and_in_another_lists_view() {
     );
     assert_eq!(list_label(lists[0].id, View::Today), Some(lists[0].id));
 }
+
+fn bounds(cx: &mut VisualTestContext, name: &'static str) -> gpui::Bounds<gpui::Pixels> {
+    cx.debug_bounds(name)
+        .unwrap_or_else(|| panic!("{name} was not drawn"))
+}
+
+/// Resizes the window, then returns the bounds of the task pane's scroll area and of the
+/// header, add input and row bands of the task column.
+fn layout_at(cx: &mut VisualTestContext, width: f32) -> [gpui::Bounds<gpui::Pixels>; 4] {
+    cx.simulate_resize(gpui::size(px(width), px(600.)));
+    cx.run_until_parked();
+    ["tasks", "header", "add", "row"].map(|name| bounds(cx, name))
+}
+
+#[gpui::test]
+fn on_a_wide_window_the_task_column_is_centered_at_its_maximum_width(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["a task"]);
+    let [pane, header, add, row] = layout_at(cx, 1600.);
+    assert_eq!(
+        pane.right(),
+        px(1600.),
+        "the scroll area reaches the window's edge"
+    );
+    for band in [header, add, row] {
+        assert_eq!(band.size.width, px(crate::COLUMN_MAX_WIDTH));
+        assert_eq!(band.left(), header.left(), "the bands share one left edge");
+        assert_eq!(
+            band.left() - pane.left(),
+            pane.right() - band.right(),
+            "the band is centered in the pane"
+        );
+    }
+}
+
+#[gpui::test]
+fn on_a_narrow_window_the_task_column_fills_the_pane(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["a task"]);
+    let [pane, header, add, row] = layout_at(cx, 680.);
+    assert!(pane.size.width < px(crate::COLUMN_MAX_WIDTH));
+    for band in [header, add, row] {
+        assert_eq!((band.left(), band.right()), (pane.left(), pane.right()));
+    }
+}
+
+#[gpui::test]
+fn keyboard_selection_scrolls_a_centered_column(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed_many(&app, cx, 40);
+    layout_at(cx, 1600.);
+    for ix in 0..40 {
+        cx.simulate_keystrokes("j");
+        assert_in_view(&app, cx, ix);
+    }
+}
