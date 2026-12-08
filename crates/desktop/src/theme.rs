@@ -11,6 +11,7 @@ pub struct Theme {
     pub text_muted: Hsla,
     pub accent: Hsla,
     pub danger: Hsla,
+    pub success: Hsla,
     #[cfg_attr(
         not(test),
         expect(
@@ -34,6 +35,7 @@ impl Theme {
             text_muted: rgb(0x939393).into(),
             accent: rgb(0x0a84ff).into(),
             danger: rgb(0xff453a).into(),
+            success: rgb(0x30d158).into(),
             warning: rgb(0xff9f0a).into(),
         }
     }
@@ -120,6 +122,7 @@ mod tests {
             text_muted,
             accent,
             danger,
+            success,
             warning,
         } = Theme::dark();
         let desktop: BTreeMap<&str, Hsla> = BTreeMap::from([
@@ -131,6 +134,7 @@ mod tests {
             ("text_muted", text_muted),
             ("accent", accent),
             ("danger", danger),
+            ("success", success),
             ("warning", warning),
         ]);
         let source = include_str!("../../../ios/Shared/Theme.swift");

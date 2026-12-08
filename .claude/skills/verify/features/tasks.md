@@ -25,7 +25,7 @@ Preconditions:
 - **Add with keys.** Run `$V key ctrl+n`, `$V type "Buy milk: 2L"`, `$V key enter`, `$V type "Call mom"`, `$V key enter`. `$V shot task-add-key` shows both rows. The add input still has a blue border and a caret. `$V tasks` lists both, with `done` = 0 and the Inbox list id `5f0c8a1e-2b7d-4c39-9e61-a3d417b0c5e2`.
 - **Blank is ignored.** Run `$V type "   "` and `$V key enter`. `$V tasks` still has 2 rows.
 - **Select and toggle.** The last added task (`Call mom`, row 1) is selected. Run `$V key esc`, `$V key k`. `$V shot task-select-k` shows `Buy milk: 2L` (row 0) selected. Run `$V key space`. `$V shot task-toggle` shows `Buy milk: 2L` struck through and moved to the bottom. `$V tasks` shows `done` = 1 for it.
-- **Toggle with a click.** Click the checkbox of row 0, at the left of its title in a fresh `shot`. Since #28 removed the add input above the list, the rows start higher than the old `$V click 326 221`. The row's `done` flips in `$V tasks`.
+- **Toggle with a click.** Click the checkbox of row 0, at the left of its title in a fresh `shot`. The rows moved when #28 removed the add input above the list, so find it in the shot rather than reusing an old coordinate. The row's `done` flips in `$V tasks`.
 - **Rename.** Select a row, then run `$V key enter`, `$V key ctrl+a`, `$V type "Buy oat milk"`, `$V key enter`. The row and `$V tasks` show the new title.
 - **Delete.** Select a row and run `$V key backspace`. The row leaves the screen. `$V tasks` keeps the row with `deleted` = 1.
 

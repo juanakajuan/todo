@@ -8,12 +8,12 @@ private let t0 = Timestamp(nanosSinceEpoch: 1_796_511_403_000_000_000)
 private func task(
     _ title: String = "a", listID: WireID = .inbox, notes: String = "", due: CalendarDay? = nil,
     dueTime: ClockTime? = nil, priority: Priority = .none, done: Bool = false, at: Timestamp = t0,
-    deleted: Bool = false
+    deleted: Bool = false, recurrence: Repeat? = nil
 ) -> WireTask {
     WireTask(
         id: WireID(UUID(uuidString: "00000000-0000-4000-8000-000000000001")!), listID: listID,
         title: title, notes: notes, due: due, dueTime: dueTime, priority: priority, done: done,
-        updatedAt: at, deleted: deleted)
+        updatedAt: at, deleted: deleted, recurrence: recurrence)
 }
 
 @Suite struct MergeTests {
@@ -41,6 +41,8 @@ private func task(
             ("due_time", task(due: day), task(due: day, dueTime: ClockTime(hour: 9, minute: 0))),
             ("due_time order", task(due: day, dueTime: ClockTime(hour: 9, minute: 0)),
              task(due: day, dueTime: ClockTime(hour: 13, minute: 0))),
+            ("repeat", task(due: day), task(due: day, recurrence: .days(2))),
+            ("repeat order", task(due: day, recurrence: .days(2)), task(due: day, recurrence: .monthly(5))),
         ]
         for (name, lower, higher) in pairs {
             #expect(lower.merged(with: higher) == higher, "\(name)")
@@ -82,6 +84,8 @@ private func task(
             task("a", due: day), task("a", deleted: true), task("é"), task("e"),
             task("a", due: day, dueTime: ClockTime(hour: 9, minute: 0)),
             task("a", due: day, dueTime: ClockTime(hour: 13, minute: 30)),
+            task("a", due: day, recurrence: .days(2)),
+            task("a", due: day, recurrence: .weekly([.mon, .thu])),
             task("a", at: Timestamp(nanosSinceEpoch: t0.nanosSinceEpoch + 1)),
         ]
         for a in samples {

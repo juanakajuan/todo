@@ -60,7 +60,7 @@ On Linux, `secondary` in a binding is `ctrl`. Two contexts matter:
 
 Browsing keys do nothing while an input has focus. Send `esc` before them.
 
-Fixed click targets (screen pixels, from the 900x700 nested screen): the add input is at (540, 169). Task row N (0-based) is at y = 221 + 52·N, with its checkbox at x = 326. Sidebar entry N is at (200, 112 + 38·N): Today is N = 0, Inbox N = 1. The new-list input is at (200, 613). These move if the window size or the layout in `render_*` changes: check them against a fresh `shot` first.
+Fixed click targets (screen pixels, from the 900x700 nested screen): the add input is at (540, 209). Task row N (0-based) is at y = 261 + 52·N, with its checkbox at x = 326. Sidebar entry N is at (200, 152 + 38·N): Today is N = 0, Inbox N = 1. The new-list input is at (200, 613). These move if the window size or the layout in `render_*` changes: check them against a fresh `shot` first. They were shifted down by hand for the 40px toolbar and not yet remeasured. With the sidebar hidden (`ctrl+backslash`), the task column moves left.
 
 ### Observe state
 

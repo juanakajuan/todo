@@ -8,6 +8,7 @@ struct EditTaskSheet: View {
     @State private var title: String
     @State private var notes: String
     @State private var due: Due?
+    @State private var recurrence: Repeat?
     @State private var priority: Priority
 
     init(task: TaskItem) {
@@ -15,6 +16,7 @@ struct EditTaskSheet: View {
         _title = State(initialValue: task.title)
         _notes = State(initialValue: task.notes)
         _due = State(initialValue: task.dueAt)
+        _recurrence = State(initialValue: task.recurrence)
         _priority = State(initialValue: task.priority)
     }
 
@@ -33,7 +35,7 @@ struct EditTaskSheet: View {
                     .pickerStyle(.segmented)
                 }
                 .listRowBackground(Theme.surface)
-                DuePicker(due: $due)
+                DuePicker(due: $due, recurrence: $recurrence)
             }
             .themedList()
             .navigationTitle("Edit Task")
@@ -54,12 +56,13 @@ struct EditTaskSheet: View {
     }
 
     private var hasChanges: Bool {
-        title != task.title || notes != task.notes || due != task.dueAt || priority != task.priority
+        title != task.title || notes != task.notes || due != task.dueAt
+            || (due == nil ? nil : recurrence) != task.recurrence || priority != task.priority
     }
 
     private func save() {
         store.update(
-            task, title: title, notes: notes, due: due, priority: priority)
+            task, title: title, notes: notes, due: due, recurrence: recurrence, priority: priority)
         dismiss()
     }
 }
@@ -75,6 +78,7 @@ struct DueSheet: View {
             List {
                 DuePicker(
                     due: Binding(get: { task.dueAt }, set: { store.setDue(task, $0) }),
+                    recurrence: Binding(get: { task.recurrence }, set: { store.setRepeat(task, $0) }),
                     onPickDay: { dismiss() })
             }
             .themedList()

@@ -1,6 +1,6 @@
 use chrono::{NaiveDate, NaiveTime};
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext, px};
-use todo_core::{Due, INBOX, List, ListId, Task};
+use todo_core::{Due, INBOX, List, ListId, Repeat, Schedule, Task};
 use todo_store::Store;
 use uuid::Uuid;
 
@@ -17,13 +17,17 @@ fn launch(cx: &mut TestAppContext) -> (Entity<TodoApp>, &mut VisualTestContext) 
 }
 
 fn start(cx: &mut TestAppContext) -> (Entity<TodoApp>, &mut VisualTestContext) {
+    start_with(cx, Store::open_in_memory().unwrap())
+}
+
+fn start_with(cx: &mut TestAppContext, store: Store) -> (Entity<TodoApp>, &mut VisualTestContext) {
     cx.update(|cx| {
         cx.set_global(Theme::dark());
         bind_keys(cx);
     });
     let (app, cx) = cx.add_window_view(|window, cx| {
         let hub = cx.new(|cx| {
-            let mut hub = Hub::new(Store::open_in_memory().unwrap(), None, None, cx);
+            let mut hub = Hub::new(store, None, None, cx);
             hub.now = || date(2026, 12, 5).and_hms_opt(10, 0, 0).unwrap();
             hub
         });
@@ -504,6 +508,45 @@ fn the_due_input_starts_with_the_current_time_so_enter_keeps_it(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn completing_a_repeating_task_moves_its_due_instead_of_checking_it_off(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["vacuum"]);
+    cx.simulate_keystrokes("j d");
+    cx.simulate_input("every 3 days 9am");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        task(&app, cx, "vacuum").schedule(),
+        Some(Schedule {
+            due: Due::at(date(2026, 12, 5), time(9, 0)),
+            repeat: Some(Repeat::Days(3)),
+        })
+    );
+
+    cx.simulate_keystrokes("space");
+    let vacuum = task(&app, cx, "vacuum");
+    assert!(!vacuum.done);
+    assert_eq!(
+        vacuum.due_at(),
+        Some(Due::at(date(2026, 12, 8), time(9, 0)))
+    );
+
+    cx.simulate_keystrokes("d");
+    app.read_with(cx, |app, cx| match &app.mode {
+        crate::Mode::EditingDue { input, .. } => {
+            assert_eq!(input.read(cx).text(), "every 3 days 2026-12-08 09:00");
+        }
+        _ => unreachable!(),
+    });
+    cx.simulate_keystrokes("secondary-a backspace enter");
+    assert_eq!(task(&app, cx, "vacuum").schedule(), None);
+    cx.simulate_keystrokes("space");
+    assert!(
+        task(&app, cx, "vacuum").done,
+        "without a repeat it checks off"
+    );
+}
+
+#[gpui::test]
 fn escape_cancels_a_due_edit(cx: &mut TestAppContext) {
     let (app, cx) = launch(cx);
     seed(&app, cx, &["milk"]);
@@ -970,4 +1013,123 @@ fn the_add_shortcut_scrolls_to_the_add_task_row(cx: &mut TestAppContext) {
         .expect("the Add task row was laid out");
     let bottom = row.bottom() + handle.offset().y;
     assert!(bottom <= view.bottom() && row.top() + handle.offset().y >= view.top());
+}
+
+/// Draws a fresh frame and reports whether the sidebar is in it: the task pane starts at the
+/// window's left edge without one. GPUI never forgets a debug selector's bounds, so the
+/// sidebar's own bounds cannot show that it is gone.
+fn sidebar_shown(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| window.draw(cx).clear());
+    bounds(cx, "tasks").left() > px(0.)
+}
+
+fn click(cx: &mut VisualTestContext, name: &'static str) {
+    let center = bounds(cx, name).center();
+    cx.simulate_click(center, gpui::Modifiers::none());
+}
+
+fn can_go(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> (bool, bool) {
+    app.read_with(cx, |app, _| {
+        (app.history.can_go_back(), app.history.can_go_forward())
+    })
+}
+
+#[gpui::test]
+fn back_and_forward_keys_move_through_the_views_shown(cx: &mut TestAppContext) {
+    let (app, cx) = start(cx);
+    assert_eq!(
+        can_go(&app, cx),
+        (false, false),
+        "nothing to go to at launch"
+    );
+    create_list(&app, cx, "Home");
+    let home = View::List(list(&app, cx, "Home").id);
+    cx.simulate_keystrokes("secondary-2");
+    // Today, Home, Inbox.
+    cx.simulate_keystrokes("secondary-[");
+    assert_eq!(current(&app, cx), home);
+    cx.simulate_keystrokes("secondary-[");
+    assert_eq!(current(&app, cx), View::Today);
+    assert_eq!(can_go(&app, cx), (false, true));
+    cx.simulate_keystrokes("secondary-[");
+    assert_eq!(
+        current(&app, cx),
+        View::Today,
+        "back stops at the first view"
+    );
+    cx.simulate_keystrokes("secondary-] secondary-]");
+    assert_eq!(current(&app, cx), INBOX_VIEW);
+    assert_eq!(can_go(&app, cx), (true, false));
+    cx.simulate_keystrokes("secondary-]");
+    assert_eq!(
+        current(&app, cx),
+        INBOX_VIEW,
+        "forward stops at the last view"
+    );
+}
+
+#[gpui::test]
+fn picking_a_view_after_going_back_drops_the_forward_views(cx: &mut TestAppContext) {
+    let (app, cx) = start(cx);
+    cx.simulate_keystrokes("secondary-2 secondary-[");
+    assert_eq!(can_go(&app, cx), (false, true));
+    cx.simulate_keystrokes("secondary-2 secondary-1");
+    assert_eq!(current(&app, cx), View::Today);
+    assert_eq!(can_go(&app, cx), (true, false));
+}
+
+#[gpui::test]
+fn the_toolbar_buttons_go_back_and_forward_and_do_nothing_when_dim(cx: &mut TestAppContext) {
+    let (app, cx) = start(cx);
+    click(cx, "back");
+    assert_eq!(current(&app, cx), View::Today, "a dim back does nothing");
+    cx.simulate_keystrokes("secondary-2");
+    click(cx, "back");
+    assert_eq!(current(&app, cx), View::Today);
+    click(cx, "forward");
+    assert_eq!(current(&app, cx), INBOX_VIEW);
+    click(cx, "forward");
+    assert_eq!(current(&app, cx), INBOX_VIEW, "a dim forward does nothing");
+}
+
+#[gpui::test]
+fn a_deleted_list_leaves_the_history(cx: &mut TestAppContext) {
+    let (app, cx) = start(cx);
+    create_list(&app, cx, "Home");
+    create_list(&app, cx, "Work");
+    let work = View::List(list(&app, cx, "Work").id);
+    // Today, Home, Work, Home, then deleting Home lands on Inbox.
+    cx.simulate_keystrokes("secondary-3 secondary-shift-backspace");
+    assert_eq!(current(&app, cx), INBOX_VIEW);
+    cx.simulate_keystrokes("secondary-[");
+    assert_eq!(current(&app, cx), work);
+    cx.simulate_keystrokes("secondary-[");
+    assert_eq!(current(&app, cx), View::Today, "Home is skipped");
+    cx.simulate_keystrokes("secondary-] secondary-]");
+    assert_eq!(current(&app, cx), INBOX_VIEW);
+}
+
+#[gpui::test]
+fn the_sidebar_toggle_hides_and_shows_the_sidebar(cx: &mut TestAppContext) {
+    let (_, cx) = start(cx);
+    assert!(sidebar_shown(cx));
+    cx.simulate_keystrokes("secondary-\\");
+    assert!(!sidebar_shown(cx));
+    click(cx, "toggle-sidebar");
+    assert!(sidebar_shown(cx));
+}
+
+#[gpui::test]
+fn a_hidden_sidebar_stays_hidden_after_a_relaunch(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("todo-sidebar-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("db.sqlite");
+    {
+        let (_, cx) = start_with(cx, Store::open(&path).unwrap());
+        cx.simulate_keystrokes("secondary-\\");
+        assert!(!sidebar_shown(cx));
+    }
+    let (_, cx) = start_with(cx, Store::open(&path).unwrap());
+    assert!(!sidebar_shown(cx));
+    std::fs::remove_dir_all(dir).unwrap();
 }

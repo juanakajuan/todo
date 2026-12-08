@@ -234,9 +234,11 @@ struct WireTask: Equatable, Codable, Sendable {
     var done: Bool
     var updatedAt: Timestamp
     var deleted: Bool
+    var recurrence: Repeat? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, title, notes, due, priority, done, deleted
+        case recurrence = "repeat"
         case listID = "list_id"
         case dueTime = "due_time"
         case updatedAt = "updated_at"
@@ -253,6 +255,7 @@ struct WireTask: Equatable, Codable, Sendable {
         try c.encode(dueTime, forKey: .dueTime)
         try c.encode(priority, forKey: .priority)
         try c.encode(done, forKey: .done)
+        try c.encode(recurrence, forKey: .recurrence)
         try c.encode(updatedAt, forKey: .updatedAt)
         try c.encode(deleted, forKey: .deleted)
     }
