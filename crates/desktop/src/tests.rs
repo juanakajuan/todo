@@ -4,7 +4,12 @@ use todo_core::{Due, INBOX, List, ListId, Repeat, Schedule, Task};
 use todo_store::Store;
 use uuid::Uuid;
 
-use crate::{TodoApp, View, bind_keys, hub::Hub, theme::Theme};
+use crate::{
+    TodoApp, View, bind_keys,
+    display::{Display, DueGroup, Heading, Sort},
+    hub::Hub,
+    theme::Theme,
+};
 
 const INBOX_VIEW: View = View::List(INBOX);
 
@@ -766,7 +771,7 @@ fn dated(list_id: ListId, title: &str, due: Option<NaiveDate>) -> Task {
 /// The header's count line under the Today title.
 fn today_count(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> String {
     app.read_with(cx, |app, _| {
-        let n = app.tasks.len();
+        let n = app.tasks.iter().filter(|t| !t.done).count();
         format!("✓ {n} {}", if n == 1 { "task" } else { "tasks" })
     })
 }
@@ -1274,4 +1279,138 @@ fn escape_cancels_a_notes_edit(cx: &mut TestAppContext) {
     cx.simulate_input("draft");
     cx.simulate_keystrokes("escape");
     assert_eq!(task(&app, cx, "milk").notes, "");
+}
+
+fn display_open(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> bool {
+    app.read_with(cx, |app, _| app.display_open)
+}
+
+/// Clicks a control, waiting first for the frame that draws it.
+fn click_drawn(cx: &mut VisualTestContext, name: &'static str) {
+    cx.run_until_parked();
+    click(cx, name);
+}
+
+#[gpui::test]
+fn the_display_menu_sorts_the_view_and_stays_open_until_escape(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["b", "C", "a"]);
+    assert_eq!(
+        titles(&app, cx),
+        ["C", "a", "b"],
+        "smart sorts titles bytewise"
+    );
+    click_drawn(cx, "display");
+    assert!(display_open(&app, cx));
+    click_drawn(cx, "display-sort-title");
+    assert_eq!(titles(&app, cx), ["a", "b", "C"]);
+    click_drawn(cx, "display-sort-added");
+    assert_eq!(titles(&app, cx), ["b", "C", "a"]);
+    assert!(display_open(&app, cx), "a pick leaves the menu open");
+    cx.simulate_keystrokes("escape");
+    assert!(!display_open(&app, cx));
+}
+
+#[gpui::test]
+fn a_click_outside_the_display_menu_closes_it_and_does_nothing_else(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    click_drawn(cx, "display");
+    click_drawn(cx, "add-task");
+    assert!(!display_open(&app, cx));
+    assert!(
+        !adding(&app, cx),
+        "the click went to the backdrop, not the row"
+    );
+    click_drawn(cx, "display");
+    click_drawn(cx, "display");
+    assert!(!display_open(&app, cx), "the button closes its own menu");
+}
+
+#[gpui::test]
+fn hiding_completed_tasks_drops_them_from_the_list(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["a", "b"]);
+    cx.simulate_keystrokes("j space");
+    assert_eq!(titles(&app, cx), ["b", "a"]);
+    click_drawn(cx, "display");
+    click_drawn(cx, "display-completed");
+    assert_eq!(titles(&app, cx), ["b"]);
+    click_drawn(cx, "display-completed");
+    assert_eq!(titles(&app, cx), ["b", "a"]);
+}
+
+#[gpui::test]
+fn grouping_by_due_draws_headings_and_the_keys_walk_the_groups_in_order(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    for (title, due) in [
+        ("undated", None),
+        ("tomorrow", Some(date(2026, 12, 6))),
+        ("overdue", Some(date(2026, 12, 1))),
+    ] {
+        app.update(cx, |app, cx| app.save(dated(INBOX, title, due), cx));
+    }
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("heading").is_none());
+    click_drawn(cx, "display");
+    click_drawn(cx, "display-group-due");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("heading").is_some());
+    let headings = app.read_with(cx, |app, _| app.headings.clone());
+    assert_eq!(
+        headings,
+        [
+            (0, Heading::Due(DueGroup::Overdue)),
+            (1, Heading::Due(DueGroup::Tomorrow)),
+            (2, Heading::Due(DueGroup::NoDate)),
+        ]
+    );
+    cx.simulate_keystrokes("escape j j");
+    assert_eq!(selected_title(&app, cx).as_deref(), Some("tomorrow"));
+}
+
+#[gpui::test]
+fn display_options_are_per_view_and_survive_a_relaunch(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("todo-display-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("db.sqlite");
+    {
+        let (app, cx) = start_with(cx, Store::open(&path).unwrap());
+        cx.simulate_keystrokes("secondary-2");
+        click_drawn(cx, "display");
+        click_drawn(cx, "display-sort-title");
+        cx.simulate_keystrokes("escape secondary-1");
+        let today = app.read_with(cx, |app, _| app.display);
+        assert_eq!(today, Display::default_for(View::Today));
+        let snapshot = app.read_with(cx, |app, _| app.store.lock().unwrap().snapshot().unwrap());
+        assert!(
+            snapshot.tasks.is_empty() && snapshot.lists.is_empty(),
+            "nothing syncs"
+        );
+    }
+    let (app, cx) = start_with(cx, Store::open(&path).unwrap());
+    cx.simulate_keystrokes("secondary-2");
+    assert_eq!(app.read_with(cx, |app, _| app.display.sort), Sort::Title);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn today_offers_grouping_by_list(cx: &mut TestAppContext) {
+    let (app, cx) = start(cx);
+    create_list(&app, cx, "Chores");
+    let chores = list(&app, cx, "Chores").id;
+    for (list_id, title) in [(chores, "sweep"), (INBOX, "call")] {
+        app.update(cx, |app, cx| {
+            app.save(dated(list_id, title, Some(date(2026, 12, 5))), cx);
+        });
+    }
+    cx.simulate_keystrokes("secondary-1");
+    click_drawn(cx, "display");
+    assert!(cx.debug_bounds("display-group-due").is_none());
+    click_drawn(cx, "display-group-list");
+    let headings = app.read_with(cx, |app, _| app.headings.clone());
+    assert_eq!(
+        headings,
+        [(0, Heading::List(INBOX)), (1, Heading::List(chores))]
+    );
+    assert_eq!(titles(&app, cx), ["call", "sweep"]);
 }

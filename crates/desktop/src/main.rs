@@ -1,4 +1,5 @@
 mod assets;
+mod display;
 mod due;
 mod history;
 mod hub;
@@ -12,6 +13,7 @@ mod tray;
 use std::sync::{Arc, Mutex};
 
 use chrono::{Datelike, NaiveDate, NaiveDateTime};
+use display::{Display, Group, Heading, Sort};
 use due::{DueError, Urgency, edit_text, label, parse_due};
 use gpui::{
     Action, App, Application, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable, Global,
@@ -43,7 +45,9 @@ actions!(
         DeleteList,
         ToggleSidebar,
         GoBack,
-        GoForward
+        GoForward,
+        ToggleDisplay,
+        CloseDisplay
     ]
 );
 
@@ -77,6 +81,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-\\", ToggleSidebar, browsing),
         KeyBinding::new("secondary-[", GoBack, browsing),
         KeyBinding::new("secondary-]", GoForward, browsing),
+        KeyBinding::new("escape", CloseDisplay, browsing),
     ]);
     cx.bind_keys(
         (0..9)
@@ -148,8 +153,15 @@ struct TodoApp {
     /// Hidden with the toolbar's toggle. Kept in the store's local settings, so it
     /// survives a relaunch.
     sidebar_hidden: bool,
-    /// The tasks shown for `current`.
+    /// How `current` sorts, groups and filters its tasks. Kept per view in the store's local
+    /// settings.
+    display: Display,
+    /// Whether the toolbar's Display menu is open.
+    display_open: bool,
+    /// The tasks shown for `current`, in display order, every group's rows in turn.
     tasks: Vec<Task>,
+    /// Each group's heading, with the index in `tasks` of its first row.
+    headings: Vec<(usize, Heading)>,
     mode: Mode,
     focus_handle: FocusHandle,
     add_input: Entity<TextInput>,
@@ -182,26 +194,6 @@ fn list_label(home: ListId, view: View) -> Option<ListId> {
     }
 }
 
-fn shown(live: &[Task], lists: &[List], view: View, today: NaiveDate) -> Vec<Task> {
-    let mut tasks: Vec<Task> = live
-        .iter()
-        .filter(|t| match view {
-            View::Today => notify::is_due(t, today),
-            View::List(id) => home(t.list_id, lists) == id,
-        })
-        .cloned()
-        .collect();
-    tasks.sort_by(|a, b| {
-        (a.done, a.due.is_none(), a.due_at(), &a.title).cmp(&(
-            b.done,
-            b.due.is_none(),
-            b.due_at(),
-            &b.title,
-        ))
-    });
-    tasks
-}
-
 impl TodoApp {
     fn new(hub: Entity<Hub>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (store, now) = {
@@ -224,29 +216,7 @@ impl TodoApp {
             }
         })
         .detach();
-        let add_input = cx.new(|cx| TextInput::new("Task name", "", cx));
-        cx.subscribe_in(
-            &add_input,
-            window,
-            |this, _, event, window, cx| match event {
-                InputEvent::Submit => this.submit_add(cx),
-                InputEvent::Cancel => this.leave_add(window, cx),
-            },
-        )
-        .detach();
-        cx.on_focus_in(&add_input.focus_handle(cx), window, |this, window, cx| {
-            this.finish_edit(true, window, cx);
-            this.mode = Mode::Adding;
-            cx.notify();
-        })
-        .detach();
-        cx.on_focus_out(&add_input.focus_handle(cx), window, |this, _, _, cx| {
-            if matches!(this.mode, Mode::Adding) {
-                this.mode = Mode::Browsing;
-                cx.notify();
-            }
-        })
-        .detach();
+        let add_input = Self::add_input(window, cx);
         let new_list_input = cx.new(|cx| TextInput::new("New list", "", cx));
         cx.subscribe_in(
             &new_list_input,
@@ -289,7 +259,10 @@ impl TodoApp {
             current: View::Today,
             history: History::new(),
             sidebar_hidden,
+            display: Display::default_for(View::Today),
+            display_open: false,
             tasks: Vec::new(),
+            headings: Vec::new(),
             mode: Mode::Browsing,
             focus_handle,
             add_input,
@@ -302,6 +275,30 @@ impl TodoApp {
         };
         app.refresh(snapshot);
         app
+    }
+
+    /// The new-task input. Focusing it enters `Mode::Adding`, and Enter adds the task.
+    fn add_input(window: &mut Window, cx: &mut Context<Self>) -> Entity<TextInput> {
+        let input = cx.new(|cx| TextInput::new("Task name", "", cx));
+        cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+            InputEvent::Submit => this.submit_add(cx),
+            InputEvent::Cancel => this.leave_add(window, cx),
+        })
+        .detach();
+        cx.on_focus_in(&input.focus_handle(cx), window, |this, window, cx| {
+            this.finish_edit(true, window, cx);
+            this.mode = Mode::Adding;
+            cx.notify();
+        })
+        .detach();
+        cx.on_focus_out(&input.focus_handle(cx), window, |this, _, _, cx| {
+            if matches!(this.mode, Mode::Adding) {
+                this.mode = Mode::Browsing;
+                cx.notify();
+            }
+        })
+        .detach();
+        input
     }
 
     /// Replaces the view with a snapshot of the store, as of today. A current list that no
@@ -323,7 +320,66 @@ impl TodoApp {
             View::Today => true,
             View::List(id) => home(id, lists) == id,
         });
-        self.tasks = shown(&self.live, &self.lists, self.current, self.today());
+        self.arrange();
+    }
+
+    /// Reads `current`'s display options and lays out its tasks with them.
+    fn arrange(&mut self) {
+        let view = self.current;
+        let stored = self
+            .store
+            .lock()
+            .unwrap()
+            .setting(&Display::key(view))
+            .unwrap_or_else(|e| {
+                eprintln!("read setting: {e}");
+                None
+            });
+        self.display = stored.map_or_else(
+            || Display::default_for(view),
+            |text| Display::decode(view, &text),
+        );
+        let sections = display::arrange(&self.live, &self.lists, view, self.display, self.today());
+        self.tasks.clear();
+        self.headings.clear();
+        for section in sections {
+            if let Some(heading) = section.heading {
+                self.headings.push((self.tasks.len(), heading));
+            }
+            self.tasks.extend(section.tasks);
+        }
+    }
+
+    /// Saves `display` for the current view on this device, and lays the view out again. The
+    /// selection stays on its task, which may have moved.
+    fn set_display(&mut self, display: Display, cx: &mut Context<Self>) {
+        if let Err(e) = self
+            .store
+            .lock()
+            .unwrap()
+            .set_setting(&Display::key(self.current), &display.encode())
+        {
+            eprintln!("save setting: {e}");
+        }
+        self.arrange();
+        if let Some(ix) = self.selected_index() {
+            self.task_scroll.scroll_to_item(ix);
+        } else {
+            self.selected = None;
+        }
+        cx.notify();
+    }
+
+    fn toggle_display(&mut self, _: &ToggleDisplay, _: &mut Window, cx: &mut Context<Self>) {
+        self.display_open = !self.display_open;
+        cx.notify();
+    }
+
+    fn close_display(&mut self, _: &CloseDisplay, _: &mut Window, cx: &mut Context<Self>) {
+        if self.display_open {
+            self.display_open = false;
+            cx.notify();
+        }
     }
 
     /// The one path every local edit takes: stamp, persist, refresh the view, sync.
@@ -430,7 +486,7 @@ impl TodoApp {
     fn show(&mut self, view: View, cx: &mut Context<Self>) {
         self.current = view;
         self.selected = None;
-        self.tasks = shown(&self.live, &self.lists, view, self.today());
+        self.arrange();
         cx.notify();
     }
 
@@ -850,6 +906,9 @@ impl Render for TodoApp {
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::go_back))
             .on_action(cx.listener(Self::go_forward))
+            .on_action(cx.listener(Self::toggle_display))
+            .on_action(cx.listener(Self::close_display))
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -864,6 +923,7 @@ impl Render for TodoApp {
                     .when(!self.sidebar_hidden, |d| d.child(self.render_sidebar(cx)))
                     .child(self.render_tasks(cx)),
             )
+            .when(self.display_open, |d| d.child(self.render_display_menu(cx)))
     }
 }
 
@@ -922,6 +982,157 @@ impl TodoApp {
                 self.history.can_go_forward(),
                 Box::new(GoForward),
             ))
+            .child(div().flex_1())
+            .child(button(
+                "display",
+                assets::DISPLAY,
+                true,
+                Box::new(ToggleDisplay),
+            ))
+    }
+
+    /// The Display menu under the toolbar's Display button: sort, group and show completed
+    /// for the current view. A pick applies at once and leaves the menu open. A click
+    /// outside it, or Escape, closes it.
+    fn render_display_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let display = self.display;
+        let heading = |text: &'static str| {
+            div()
+                .px_2()
+                .pt_2()
+                .pb_1()
+                .text_xs()
+                .text_color(theme.text_muted)
+                .child(text)
+        };
+        let menu = div()
+            .id("display-menu")
+            .debug_selector(|| "display-menu".into())
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .absolute()
+            .top(px(38.))
+            .right(px(8.))
+            .w(px(200.))
+            .p_1()
+            .flex()
+            .flex_col()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.surface)
+            .shadow_lg()
+            .text_sm()
+            .child(heading("Sort by"))
+            .children(Sort::ALL.map(|sort| {
+                self.display_option(
+                    format!("display-sort-{}", sort.name()),
+                    sort.label(),
+                    display.sort == sort,
+                    Display { sort, ..display },
+                    cx,
+                )
+            }))
+            .child(heading("Group by"))
+            .children(Group::choices(self.current).map(|group| {
+                self.display_option(
+                    format!("display-group-{}", group.name()),
+                    group.label(),
+                    display.group == group,
+                    Display { group, ..display },
+                    cx,
+                )
+            }))
+            .child(div().my_1().h(px(1.)).bg(theme.border))
+            .child(self.display_option(
+                "display-completed".into(),
+                "Show completed",
+                display.show_completed,
+                Display {
+                    show_completed: !display.show_completed,
+                    ..display
+                },
+                cx,
+            ));
+        // A backdrop over the window catches the click that closes the menu, so it never
+        // reaches what is under it.
+        gpui::deferred(
+            div()
+                .id("display-backdrop")
+                .occlude()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.display_open = false;
+                        cx.notify();
+                    }),
+                )
+                .child(menu),
+        )
+    }
+
+    /// A Display menu row: a check while `on`, then `label`. A click applies `next`.
+    fn display_option(
+        &self,
+        id: String,
+        label: &'static str,
+        on: bool,
+        next: Display,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let theme = cx.theme();
+        let selector = id.clone();
+        div()
+            .id(gpui::SharedString::from(id))
+            .debug_selector(move || selector.clone())
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .cursor_pointer()
+            .hover(|s| s.bg(theme.surface_hover))
+            .on_click(cx.listener(move |this, _, _, cx| this.set_display(next, cx)))
+            .child(
+                svg()
+                    .path(assets::CHECK)
+                    .size(px(14.))
+                    .flex_none()
+                    .text_color(if on {
+                        theme.accent
+                    } else {
+                        gpui::transparent_black()
+                    }),
+            )
+            .child(label)
+    }
+
+    /// A group's title over its first row: a list's name, or a due-date group in muted text,
+    /// with Overdue in `danger`.
+    fn render_heading(&self, heading: Heading, theme: &Theme) -> gpui::Div {
+        let row = div()
+            .debug_selector(|| "heading".into())
+            .px(px(ROW_PAD))
+            .pt_3()
+            .pb_1()
+            .text_sm()
+            .font_weight(gpui::FontWeight::SEMIBOLD);
+        match heading {
+            Heading::List(id) => row.child(self.render_name(View::List(id), theme)),
+            Heading::Due(group) => row
+                .text_color(if group == display::DueGroup::Overdue {
+                    theme.danger
+                } else {
+                    theme.text_muted
+                })
+                .child(group.label()),
+        }
     }
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1055,8 +1266,14 @@ impl TodoApp {
                             .track_scroll(&self.task_scroll)
                             // One child per task, then the Add task row at index
                             // `tasks.len()`: `scroll_to_item` indexes these.
+                            // A group's heading sits in its first row's child.
                             .children(self.tasks.iter().enumerate().map(|(ix, task)| {
-                                column("row").child(self.render_task(ix, task, now, cx))
+                                let heading = self.headings.iter().find(|(start, _)| *start == ix);
+                                column("row")
+                                    .children(
+                                        heading.map(|(_, h)| self.render_heading(*h, cx.theme())),
+                                    )
+                                    .child(self.render_task(ix, task, now, cx))
                             }))
                             .child(column("add").child(self.render_add(cx))),
                     )
@@ -1338,7 +1555,7 @@ impl TodoApp {
         match self.current {
             View::List(_) => div().pb_2().child(title),
             View::Today => {
-                let n = self.tasks.len();
+                let n = self.tasks.iter().filter(|t| !t.done).count();
                 div()
                     .pb_2()
                     .flex()
