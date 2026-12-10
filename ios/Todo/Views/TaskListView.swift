@@ -163,6 +163,7 @@ struct TaskListView: View {
             Label("More", systemImage: "ellipsis")
         }
         .accessibilityIdentifier("viewMenu")
+    }
 
     /// Today's count over the first section, then the section's group title, if any.
     @ViewBuilder
