@@ -76,6 +76,9 @@ struct TaskListView: View {
         .sheet(item: $editing) { EditTaskSheet(task: $0) }
         .sheet(item: $dueTarget) { DueSheet(task: $0) }
         .sheet(item: $editingList) { EditListSheet(list: $0) }
+        .onChange(of: sheetOpen) { _, open in
+            if open { quickAddFocused = false }
+        }
         .confirmsListDelete($pendingDelete)
         .onChange(of: exists) { _, exists in
             if !exists { dismiss() }
@@ -226,6 +229,10 @@ struct TaskListView: View {
         case .today, .inbox: true
         case .list(let id): liveLists.contains { $0.id == id }
         }
+    }
+
+    private var sheetOpen: Bool {
+        editing != nil || dueTarget != nil || editingList != nil
     }
 
     /// Today gathers every list, so it names each row's list; a list view names none of its own.
