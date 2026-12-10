@@ -235,16 +235,19 @@ struct WireTask: Equatable, Codable, Sendable {
     var updatedAt: Timestamp
     var deleted: Bool
     var recurrence: Repeat? = nil
+    /// When the task was made, for the "date added" sort. Older rows have none.
+    var createdAt: Timestamp? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, title, notes, due, priority, done, deleted
         case recurrence = "repeat"
         case listID = "list_id"
         case dueTime = "due_time"
+        case createdAt = "created_at"
         case updatedAt = "updated_at"
     }
 
-    // `due` and `due_time` must be explicit nulls, not omitted keys, to match what Rust writes.
+    // `due`, `due_time`, `repeat` and `created_at` must be explicit nulls, not omitted keys, to match what Rust writes.
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
@@ -256,6 +259,7 @@ struct WireTask: Equatable, Codable, Sendable {
         try c.encode(priority, forKey: .priority)
         try c.encode(done, forKey: .done)
         try c.encode(recurrence, forKey: .recurrence)
+        try c.encode(createdAt, forKey: .createdAt)
         try c.encode(updatedAt, forKey: .updatedAt)
         try c.encode(deleted, forKey: .deleted)
     }
