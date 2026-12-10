@@ -93,6 +93,14 @@ impl TextInput {
         &self.content
     }
 
+    /// Replaces the text and puts the cursor at its end.
+    pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.reset();
+        self.content = text.to_owned().into();
+        self.selected_range = text.len()..text.len();
+        cx.notify();
+    }
+
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.reset();
         cx.notify();

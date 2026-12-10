@@ -3,6 +3,7 @@ mod due;
 mod history;
 mod hub;
 mod input;
+mod list_name;
 mod notify;
 mod theme;
 mod tray;
@@ -13,14 +14,15 @@ use chrono::{Datelike, NaiveDate, NaiveDateTime};
 use due::{DueError, Urgency, edit_text, label, parse_due};
 use gpui::{
     Action, App, Application, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable, Global,
-    Hsla, KeyBinding, Pixels, ScrollHandle, Subscription, Window, WindowBounds, WindowOptions,
-    actions, div, prelude::*, px, size, svg,
+    Hsla, KeyBinding, MouseButton, Pixels, ScrollHandle, Subscription, Window, WindowBounds,
+    WindowOptions, actions, div, prelude::*, px, size, svg,
 };
 use history::History;
 use hub::{Hub, HubEvent, load};
 use input::{InputEvent, TextInput};
-use theme::{ActiveTheme, Theme};
-use todo_core::{INBOX, List, ListId, Snapshot, Task, TaskId};
+use list_name::ListNameError;
+use theme::{ActiveTheme, Theme, list_color};
+use todo_core::{INBOX, List, ListColor, ListId, Snapshot, Task, TaskId};
 use todo_store::Store;
 use tray::Tray;
 
@@ -112,6 +114,19 @@ enum View {
     List(ListId),
 }
 
+/// Debug selectors for the swatches, in `ListColor::ALL` order.
+const SWATCH_IDS: [&str; 9] = [
+    "swatch-red",
+    "swatch-orange",
+    "swatch-yellow",
+    "swatch-green",
+    "swatch-teal",
+    "swatch-blue",
+    "swatch-purple",
+    "swatch-pink",
+    "swatch-grey",
+];
+
 struct TodoApp {
     hub: Entity<Hub>,
     store: Arc<Mutex<Store>>,
@@ -131,6 +146,9 @@ struct TodoApp {
     focus_handle: FocusHandle,
     add_input: Entity<TextInput>,
     new_list_input: Entity<TextInput>,
+    /// Set when the last Enter in a list-name input did not parse. The input stays open and
+    /// shows it.
+    list_error: Option<ListNameError>,
     selected: Option<TaskId>,
     task_scroll: ScrollHandle,
     sidebar_scroll: ScrollHandle,
@@ -237,6 +255,7 @@ impl TodoApp {
             |this, window, cx| {
                 this.finish_edit(true, window, cx);
                 this.mode = Mode::AddingList;
+                this.list_error = None;
                 cx.notify();
             },
         )
@@ -267,6 +286,7 @@ impl TodoApp {
             focus_handle,
             add_input,
             new_list_input,
+            list_error: None,
             selected: None,
             task_scroll: ScrollHandle::new(),
             sidebar_scroll: ScrollHandle::new(),
@@ -446,23 +466,36 @@ impl TodoApp {
     fn new_list(&mut self, _: &NewList, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_edit(true, window, cx);
         self.mode = Mode::AddingList;
+        self.list_error = None;
         window.focus(&self.new_list_input.focus_handle(cx));
         cx.notify();
     }
 
     fn leave_new_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mode = Mode::Browsing;
+        self.list_error = None;
         window.focus(&self.focus_handle);
         cx.notify();
     }
 
     fn submit_new_list(&mut self, cx: &mut Context<Self>) {
-        let name = self.new_list_input.read(cx).text().trim().to_owned();
-        if name.is_empty() {
+        let text = self.new_list_input.read(cx).text().to_owned();
+        if text.trim().is_empty() {
             return;
         }
+        let spec = match list_name::parse(&text) {
+            Ok(spec) => spec,
+            Err(e) => {
+                self.list_error = Some(e);
+                cx.notify();
+                return;
+            }
+        };
+        self.list_error = None;
         self.new_list_input.update(cx, input::TextInput::clear);
-        let list = List::new(name);
+        let mut list = List::new(spec.name);
+        list.emoji = spec.emoji;
+        list.color = spec.color;
         let id = list.id;
         self.save_all(Vec::new(), vec![list], cx);
         self.switch_to(View::List(id), cx);
@@ -476,17 +509,18 @@ impl TodoApp {
 
     fn start_rename(&mut self, id: ListId, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_edit(true, window, cx);
-        let Some(name) = self
+        let Some(text) = self
             .lists
             .iter()
             .find(|l| l.id == id)
-            .map(|l| l.name.clone())
+            .map(list_name::format)
         else {
             return;
         };
-        let input = cx.new(|cx| TextInput::new("", &name, cx));
+        self.list_error = None;
+        let input = cx.new(|cx| TextInput::new("", &text, cx));
         let events = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
-            InputEvent::Submit => this.finish_edit(true, window, cx),
+            InputEvent::Submit => this.submit_rename(window, cx),
             InputEvent::Cancel => this.finish_edit(false, window, cx),
         });
         let blur = cx.on_focus_out(&input.focus_handle(cx), window, |this, _, window, cx| {
@@ -498,6 +532,32 @@ impl TodoApp {
             input,
             _subscriptions: [events, blur],
         };
+        cx.notify();
+    }
+
+    fn submit_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Mode::RenamingList { input, .. } = &self.mode else {
+            return;
+        };
+        match list_name::parse(input.read(cx).text()) {
+            Ok(_) => self.finish_edit(true, window, cx),
+            Err(e) => {
+                self.list_error = Some(e);
+                cx.notify();
+            }
+        }
+    }
+
+    /// The swatch row's click: rewrites the `#colour` suffix of the open list-name input.
+    fn pick_color(&mut self, color: Option<ListColor>, cx: &mut Context<Self>) {
+        let input = match &self.mode {
+            Mode::RenamingList { input, .. } => input,
+            Mode::AddingList => &self.new_list_input,
+            _ => return,
+        };
+        let text = list_name::with_color(input.read(cx).text(), color);
+        input.update(cx, |input, cx| input.set_text(&text, cx));
+        self.list_error = None;
         cx.notify();
     }
 
@@ -684,14 +744,17 @@ impl TodoApp {
                 }
             }
             Mode::RenamingList { id, input, .. } => {
-                let name = input.read(cx).text().trim().to_owned();
+                let spec = list_name::parse(input.read(cx).text());
                 let list = self.lists.iter().find(|l| l.id == id).cloned();
                 if let Some(mut list) = list
                     && commit
-                    && !name.is_empty()
-                    && name != list.name
+                    && let Ok(spec) = spec
+                    && (&spec.name, &spec.emoji, spec.color)
+                        != (&list.name, &list.emoji, list.color)
                 {
-                    list.name = name;
+                    list.name = spec.name;
+                    list.emoji = spec.emoji;
+                    list.color = spec.color;
                     self.save_all(Vec::new(), vec![list], cx);
                 }
             }
@@ -700,6 +763,7 @@ impl TodoApp {
                 return;
             }
         }
+        self.list_error = None;
         window.focus(&self.focus_handle);
         cx.notify();
     }
@@ -834,9 +898,13 @@ impl TodoApp {
                             .overflow_y_scroll()
                             .track_scroll(&self.sidebar_scroll)
                             .children(self.sidebar().into_iter().enumerate().map(
-                                |(ix, (view, name))| {
+                                |(ix, (view, _))| {
                                     let current = view == self.current;
-                                    div()
+                                    let renaming = matches!(
+                                        &self.mode,
+                                        Mode::RenamingList { id, .. } if View::List(*id) == view
+                                    );
+                                    let entry = div()
                                         .id(("list", ix))
                                         .px_2()
                                         .py_1()
@@ -870,13 +938,22 @@ impl TodoApp {
                                             } if View::List(*renaming) == view => {
                                                 div().flex_1().child(input.clone())
                                             }
-                                            _ => div().child(name),
-                                        })
+                                            _ => self.render_name(view, theme),
+                                        });
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(entry)
+                                        .when(renaming, |d| d.child(self.render_picker(cx)))
                                 },
                             )),
                     )
                     .children(scrollbar(&self.sidebar_scroll, px(-9.), theme)),
             )
+            .when(matches!(self.mode, Mode::AddingList), |d| {
+                d.child(self.render_picker(cx))
+            })
             .child(
                 div()
                     .px_2()
@@ -1046,32 +1123,113 @@ impl TodoApp {
                             })
                     })))
                     .children(list.map(|list| {
-                        let mark = if list == INBOX {
-                            svg()
-                                .path(assets::INBOX)
-                                .size(px(14.))
-                                .flex_none()
-                                .text_color(theme.text_muted)
-                                .into_any_element()
-                        } else {
-                            div().child("#").into_any_element()
-                        };
+                        let name = self.render_name(View::List(list), theme);
                         div()
                             .flex()
                             .items_center()
                             .gap_1()
                             .text_color(theme.text_muted)
-                            .child(mark)
-                            .child(self.title(View::List(list)).to_owned())
+                            .when(list == INBOX, |d| {
+                                d.child(
+                                    svg()
+                                        .path(assets::INBOX)
+                                        .size(px(14.))
+                                        .flex_none()
+                                        .text_color(theme.text_muted),
+                                )
+                            })
+                            .child(name)
                     })),
             ),
             _ => None,
         }
     }
 
+    /// A view's name where it is listed: `[emoji ]name` and, for a stored list, its `#` marker
+    /// in the list's colour (muted when it has none). Today and Inbox are plain text.
+    fn render_name(&self, view: View, theme: &Theme) -> gpui::Div {
+        let list = match view {
+            View::List(id) => self.lists.iter().find(|l| l.id == id),
+            View::Today => None,
+        };
+        let Some(list) = list else {
+            return div().child(self.title(view).to_owned());
+        };
+        let text = match &list.emoji {
+            Some(emoji) => format!("{emoji} {}", list.name),
+            None => list.name.clone(),
+        };
+        div().flex().items_center().gap_1().child(text).child(
+            div()
+                .text_color(list.color.map_or(theme.text_muted, list_color))
+                .child("#"),
+        )
+    }
+
+    /// The swatches under an open list-name input: "none", then the palette. A click rewrites
+    /// the input's `#colour`, and never takes the focus from it. The list-name error, if any,
+    /// follows.
+    fn render_picker(&self, cx: &Context<Self>) -> gpui::Div {
+        let theme = cx.theme();
+        let input = match &self.mode {
+            Mode::RenamingList { input, .. } => Some(input),
+            Mode::AddingList => Some(&self.new_list_input),
+            _ => None,
+        };
+        let chosen = input.and_then(|i| list_name::color_of(i.read(cx).text()));
+        let swatch = |name: &'static str, color: Option<ListColor>| {
+            let fill = color.map_or(theme.text_muted.opacity(0.0), list_color);
+            div()
+                .id(name)
+                .debug_selector(move || name.into())
+                .size(px(14.))
+                .flex_none()
+                .rounded_full()
+                .border_1()
+                .border_color(if chosen == color {
+                    theme.text
+                } else if color.is_none() {
+                    theme.text_muted
+                } else {
+                    gpui::transparent_black()
+                })
+                .bg(fill)
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+                .on_click(cx.listener(move |this, _, _, cx| this.pick_color(color, cx)))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(swatch("swatch-none", None))
+                    .children(
+                        ListColor::ALL
+                            .into_iter()
+                            .zip(SWATCH_IDS)
+                            .map(|(c, id)| swatch(id, Some(c))),
+                    ),
+            )
+            .children(self.list_error.as_ref().map(|e| {
+                div()
+                    .text_sm()
+                    .text_color(theme.danger)
+                    .child(e.to_string())
+            }))
+    }
+
     /// The view's title. Today adds its icon and a muted count of its tasks.
     fn render_header(&self, theme: &Theme) -> gpui::Div {
-        let title = div().text_xl().child(self.title(self.current).to_owned());
+        let title = self.render_name(self.current, theme).text_xl();
         match self.current {
             View::List(_) => div().pb_2().child(title),
             View::Today => {

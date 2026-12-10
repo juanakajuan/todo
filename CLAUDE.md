@@ -78,6 +78,10 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - The sidebar shows Today, Inbox, then the live lists by name. `TodoApp::current` is a `View` (`Today` or `List(ListId)`) and decides where new tasks go.
 - Today is virtual, like `INBOX`, and the launch view. It shows live, undone tasks due today or earlier from every list (`notify::is_due`, the same rule as the tray count). A task added there goes to Inbox, due today. Its calendar icon shows the day number, in `danger` while a task is overdue. The view reloads on `HubEvent::Tick` (the 60s notify tick), so it rolls over at midnight.
 - A live task whose list is missing shows in Inbox.
+- A list has an optional emoji and a palette colour (`ListColor`, colours in `theme::list_color`). `list_name.rs` parses and formats the one text form, `[emoji] name [#colour]`, for example `🧺 Chores #blue`. The emoji is the leading token when it has no ASCII or alphanumeric character. A bare `#` means no colour.
+- The new-list and rename inputs both go through `list_name::parse`. The rename input opens with `list_name::format` written out, so Enter keeps the emoji and colour. An invalid entry stays open, with the error in `danger`.
+- While one of these inputs is open, a swatch row (`render_picker`: none, then the palette) sits with it. A click rewrites the input's `#colour` and does not take the focus. The input text is the only source of truth.
+- `render_name` draws a list's name everywhere: `[emoji ]name`, then a `#` in the list's colour (`text_muted` with none). The sidebar, the List header and a task row's list label all use it. Today and Inbox stay plain.
 - `Mode::AddingList` and `Mode::RenamingList` drive the sidebar inputs.
 
 **Due dates**

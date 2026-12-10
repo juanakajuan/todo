@@ -1133,3 +1133,94 @@ fn a_hidden_sidebar_stays_hidden_after_a_relaunch(cx: &mut TestAppContext) {
     assert!(!sidebar_shown(cx));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+fn rename_input(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> Option<String> {
+    app.read_with(cx, |app, cx| match &app.mode {
+        crate::Mode::RenamingList { input, .. } => Some(input.read(cx).text().to_owned()),
+        _ => None,
+    })
+}
+
+/// Opens the rename input, selects all and types `text` over it.
+fn rename_to(cx: &mut VisualTestContext, text: &str) {
+    cx.simulate_keystrokes("secondary-r secondary-a");
+    cx.simulate_input(text);
+}
+
+#[gpui::test]
+fn renaming_to_emoji_name_and_colour_stores_all_three(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    create_list(&app, cx, "Home");
+    let before = list(&app, cx, "Home");
+    rename_to(cx, "🧺 Chores #blue");
+    cx.simulate_keystrokes("enter");
+    let after = list(&app, cx, "Chores");
+    assert_eq!(after.id, before.id);
+    assert_eq!(after.emoji.as_deref(), Some("🧺"));
+    assert_eq!(after.color, Some(todo_core::ListColor::Blue));
+    assert!(after.updated_at > before.updated_at);
+    assert_eq!(rename_input(&app, cx), None, "Enter closes the input");
+}
+
+#[gpui::test]
+fn the_rename_input_opens_written_out_so_enter_keeps_emoji_and_colour(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    create_list(&app, cx, "Home");
+    rename_to(cx, "🧺 Chores #blue");
+    cx.simulate_keystrokes("enter");
+    let saved = list(&app, cx, "Chores");
+    cx.simulate_keystrokes("secondary-r");
+    assert_eq!(rename_input(&app, cx).as_deref(), Some("🧺 Chores #blue"));
+    cx.simulate_keystrokes("enter");
+    assert_eq!(lists(&app, cx), [saved], "nothing changed, nothing saved");
+}
+
+#[gpui::test]
+fn an_unknown_colour_keeps_the_input_open_and_stores_nothing(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    create_list(&app, cx, "Home");
+    let before = list(&app, cx, "Home");
+    rename_to(cx, "🧺 Chores #nope");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(rename_input(&app, cx).as_deref(), Some("🧺 Chores #nope"));
+    assert_eq!(lists(&app, cx), [before]);
+    let error = app.read_with(cx, |app, _| {
+        app.list_error.as_ref().map(ToString::to_string)
+    });
+    assert!(error.is_some_and(|e| e.contains("#nope") && e.contains("blue")));
+}
+
+#[gpui::test]
+fn clicking_a_swatch_sets_the_colour_in_the_rename_input(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    create_list(&app, cx, "Home");
+    cx.simulate_keystrokes("secondary-r");
+    cx.run_until_parked();
+    click(cx, "swatch-teal");
+    assert_eq!(rename_input(&app, cx).as_deref(), Some("Home #teal"));
+    click(cx, "swatch-red");
+    assert_eq!(rename_input(&app, cx).as_deref(), Some("Home #red"));
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        list(&app, cx, "Home").color,
+        Some(todo_core::ListColor::Red)
+    );
+    cx.simulate_keystrokes("secondary-r");
+    cx.run_until_parked();
+    click(cx, "swatch-none");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(list(&app, cx, "Home").color, None);
+}
+
+#[gpui::test]
+fn the_new_list_input_takes_emoji_and_colour_and_a_swatch(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    cx.simulate_keystrokes("secondary-shift-n");
+    cx.simulate_input("🥕 Food");
+    cx.run_until_parked();
+    click(cx, "swatch-green");
+    cx.simulate_keystrokes("enter");
+    let made = list(&app, cx, "Food");
+    assert_eq!(made.emoji.as_deref(), Some("🥕"));
+    assert_eq!(made.color, Some(todo_core::ListColor::Green));
+}
