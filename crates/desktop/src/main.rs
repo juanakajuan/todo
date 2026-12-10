@@ -8,6 +8,7 @@ mod notes;
 mod notify;
 mod theme;
 mod tray;
+mod zoom;
 
 use std::sync::{Arc, Mutex};
 
@@ -15,8 +16,8 @@ use chrono::{Datelike, NaiveDate, NaiveDateTime};
 use due::{DueError, Urgency, edit_text, label, parse_due};
 use gpui::{
     Action, App, Application, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable, Global,
-    Hsla, KeyBinding, MouseButton, Pixels, ScrollHandle, Subscription, Window, WindowBounds,
-    WindowOptions, actions, div, prelude::*, px, size, svg,
+    Hsla, KeyBinding, MouseButton, Pixels, Rems, ScrollHandle, Stateful, Subscription, Window,
+    WindowBounds, WindowOptions, actions, div, prelude::*, px, rems, size, svg,
 };
 use history::History;
 use hub::{Hub, HubEvent, load};
@@ -26,6 +27,7 @@ use theme::{ActiveTheme, Theme, list_color};
 use todo_core::{INBOX, List, ListColor, ListId, Snapshot, Task, TaskId};
 use todo_store::Store;
 use tray::Tray;
+use zoom::{Zoom, rem};
 
 actions!(
     todo,
@@ -43,7 +45,11 @@ actions!(
         DeleteList,
         ToggleSidebar,
         GoBack,
-        GoForward
+        GoForward,
+        OpenSettings,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset
     ]
 );
 
@@ -61,6 +67,11 @@ fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("secondary-n", FocusAdd, Some(CONTEXT)),
         KeyBinding::new("secondary-shift-n", NewList, Some(CONTEXT)),
+        KeyBinding::new("secondary-,", OpenSettings, Some(CONTEXT)),
+        KeyBinding::new("secondary-=", ZoomIn, Some(CONTEXT)),
+        KeyBinding::new("secondary-+", ZoomIn, Some(CONTEXT)),
+        KeyBinding::new("secondary--", ZoomOut, Some(CONTEXT)),
+        KeyBinding::new("secondary-0", ZoomReset, Some(CONTEXT)),
         KeyBinding::new("down", SelectNext, browsing),
         KeyBinding::new("j", SelectNext, browsing),
         KeyBinding::new("up", SelectPrev, browsing),
@@ -120,6 +131,8 @@ enum View {
     Today,
     /// One list, Inbox included.
     List(ListId),
+    /// The app's settings. It holds no tasks.
+    Settings,
 }
 
 /// Debug selectors for the swatches, in `ListColor::ALL` order.
@@ -179,6 +192,7 @@ fn list_label(home: ListId, view: View) -> Option<ListId> {
     match view {
         View::Today => Some(home),
         View::List(id) => (home != id).then_some(home),
+        View::Settings => None,
     }
 }
 
@@ -188,6 +202,7 @@ fn shown(live: &[Task], lists: &[List], view: View, today: NaiveDate) -> Vec<Tas
         .filter(|t| match view {
             View::Today => notify::is_due(t, today),
             View::List(id) => home(t.list_id, lists) == id,
+            View::Settings => false,
         })
         .cloned()
         .collect();
@@ -216,12 +231,14 @@ impl TodoApp {
             });
             (load(&store), hidden.as_deref() == Some("1"))
         };
-        cx.subscribe(&hub, |this, _, event, cx| {
-            if matches!(event, HubEvent::Synced | HubEvent::Tick) {
+        cx.subscribe(&hub, |this, _, event, cx| match event {
+            HubEvent::Synced | HubEvent::Tick => {
                 let snapshot = load(&this.store.lock().unwrap());
                 this.refresh(snapshot);
                 cx.notify();
             }
+            HubEvent::Zoomed => cx.notify(),
+            HubEvent::ShowRequested => {}
         })
         .detach();
         let add_input = cx.new(|cx| TextInput::new("Task name", "", cx));
@@ -320,7 +337,7 @@ impl TodoApp {
         }
         let lists = &self.lists;
         self.history.retain(self.current, |view| match view {
-            View::Today => true,
+            View::Today | View::Settings => true,
             View::List(id) => home(id, lists) == id,
         });
         self.tasks = shown(&self.live, &self.lists, self.current, self.today());
@@ -365,6 +382,9 @@ impl TodoApp {
 
     /// Turns the Add task row at the end of the view into the new-task input, and scrolls to it.
     fn open_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.current == View::Settings {
+            return;
+        }
         self.finish_edit(true, window, cx);
         self.mode = Mode::Adding;
         window.focus(&self.add_input.focus_handle(cx));
@@ -391,6 +411,7 @@ impl TodoApp {
                 task
             }
             View::List(id) => Task::new(id, title),
+            View::Settings => return,
         };
         self.selected = Some(task.id);
         self.save(task, cx);
@@ -406,6 +427,7 @@ impl TodoApp {
                 .iter()
                 .find(|l| l.id == id)
                 .map_or("Inbox", |l| &l.name),
+            View::Settings => "Settings",
         }
     }
 
@@ -450,6 +472,30 @@ impl TodoApp {
         if let Some(view) = self.history.forward(self.current) {
             self.show(view, cx);
         }
+    }
+
+    fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_edit(true, window, cx);
+        self.switch_to(View::Settings, cx);
+    }
+
+    fn set_zoom(&self, zoom: impl FnOnce(Zoom) -> Zoom, cx: &mut Context<Self>) {
+        self.hub.update(cx, |hub, cx| {
+            let next = zoom(hub.zoom());
+            hub.set_zoom(next, cx);
+        });
+    }
+
+    fn zoom_in(&mut self, _: &ZoomIn, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_zoom(Zoom::zoomed_in, cx);
+    }
+
+    fn zoom_out(&mut self, _: &ZoomOut, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_zoom(Zoom::zoomed_out, cx);
+    }
+
+    fn zoom_reset(&mut self, _: &ZoomReset, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_zoom(|_| Zoom::default(), cx);
     }
 
     fn toggle_sidebar(&mut self, _: &ToggleSidebar, window: &mut Window, cx: &mut Context<Self>) {
@@ -821,7 +867,9 @@ impl TodoApp {
 }
 
 impl Render for TodoApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Every size is in rems, so this one value scales the whole window.
+        window.set_rem_size(self.hub.read(cx).zoom().rem_size());
         let theme = cx.theme();
         let mode_context = match self.mode {
             Mode::Browsing => "Browsing",
@@ -850,6 +898,10 @@ impl Render for TodoApp {
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::go_back))
             .on_action(cx.listener(Self::go_forward))
+            .on_action(cx.listener(Self::open_settings))
+            .on_action(cx.listener(Self::zoom_in))
+            .on_action(cx.listener(Self::zoom_out))
+            .on_action(cx.listener(Self::zoom_reset))
             .size_full()
             .flex()
             .flex_col()
@@ -873,31 +925,17 @@ impl TodoApp {
         let theme = cx.theme();
         let button =
             |id: &'static str, icon: &'static str, enabled: bool, action: Box<dyn Action>| {
-                let color = if enabled {
-                    theme.text_muted
-                } else {
-                    theme.text_muted.opacity(0.35)
-                };
-                div()
-                    .id(id)
-                    .debug_selector(move || id.into())
-                    .size(px(28.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_md()
-                    .when(enabled, |d| {
-                        d.cursor_pointer()
-                            .hover(|s| s.bg(theme.surface_hover))
-                            .on_click(move |_, window, cx| {
-                                window.dispatch_action(action.boxed_clone(), cx);
-                            })
-                    })
-                    .child(svg().path(icon).size(px(16.)).text_color(color))
+                action_button(id, enabled, action, theme)
+                    .size(rem(28.))
+                    .child(svg().path(icon).size(rem(16.)).text_color(if enabled {
+                        theme.text_muted
+                    } else {
+                        theme.text_muted.opacity(0.35)
+                    }))
             };
         div()
             .flex_none()
-            .h(px(40.))
+            .h(rem(40.))
             .px_2()
             .flex()
             .items_center()
@@ -927,7 +965,7 @@ impl TodoApp {
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         div()
-            .w(px(180.))
+            .w(rem(180.))
             .h_full()
             .flex()
             .flex_col()
@@ -981,7 +1019,7 @@ impl TodoApp {
                                         .items_center()
                                         .gap_2()
                                         .when(view == View::Today, |d| {
-                                            d.child(self.today_icon(px(16.), theme))
+                                            d.child(self.today_icon(rem(16.), theme))
                                         })
                                         .child(match &self.mode {
                                             Mode::RenamingList {
@@ -1002,25 +1040,140 @@ impl TodoApp {
                                 },
                             )),
                     )
-                    .children(scrollbar(&self.sidebar_scroll, px(-9.), theme)),
+                    .children(scrollbar(
+                        &self.sidebar_scroll,
+                        rem(-9.),
+                        self.rem_size(cx),
+                        theme,
+                    )),
             )
             .when(matches!(self.mode, Mode::AddingList), |d| {
                 d.child(self.render_picker(cx))
             })
+            .child(self.render_new_list(theme))
+            .child(self.render_settings_entry(cx))
+    }
+
+    /// The new-list input box, its border in the accent while it is open.
+    fn render_new_list(&self, theme: &Theme) -> gpui::Div {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(theme.background)
+            .border_1()
+            .border_color(if matches!(self.mode, Mode::AddingList) {
+                theme.accent
+            } else {
+                theme.border
+            })
+            .child(self.new_list_input.clone())
+    }
+
+    /// The sidebar's last row, under the new-list input: opens Settings, like `secondary-,`.
+    fn render_settings_entry(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let current = self.current == View::Settings;
+        div()
+            .id("settings")
+            .debug_selector(|| "settings".into())
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .flex()
+            .items_center()
+            .gap_2()
+            .when(current, |d| {
+                d.bg(theme.surface_hover).text_color(theme.accent)
+            })
+            .hover(|s| s.bg(theme.surface_hover))
+            .cursor_pointer()
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx))
             .child(
-                div()
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .bg(theme.background)
-                    .border_1()
-                    .border_color(if matches!(self.mode, Mode::AddingList) {
+                svg()
+                    .path(assets::SETTINGS)
+                    .size(rem(16.))
+                    .flex_none()
+                    .text_color(if current {
                         theme.accent
                     } else {
-                        theme.border
-                    })
-                    .child(self.new_list_input.clone()),
+                        theme.text_muted
+                    }),
             )
+            .child("Settings")
+    }
+
+    /// The window's rem size, which the zoom sets.
+    fn rem_size(&self, cx: &App) -> Pixels {
+        self.hub.read(cx).zoom().rem_size()
+    }
+
+    /// The Settings view's body: one row per setting, for now the zoom.
+    fn render_settings(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let zoom = self.hub.read(cx).zoom();
+        let button =
+            |id: &'static str, label: &'static str, enabled: bool, action: Box<dyn Action>| {
+                action_button(id, enabled, action, theme)
+                    .h(rem(28.))
+                    .min_w(rem(28.))
+                    .px_2()
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_color(if enabled {
+                        theme.text
+                    } else {
+                        theme.text_muted.opacity(0.35)
+                    })
+                    .child(label)
+            };
+        column("settings").child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .px(rem(ROW_PAD))
+                .py_2()
+                .rounded_md()
+                .bg(theme.surface)
+                .child(div().child("Zoom").child(
+                    div().text_sm().text_color(theme.text_muted).child(format!(
+                        "{SECONDARY}= zoom in, {SECONDARY}- zoom out, {SECONDARY}0 reset"
+                    )),
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(button(
+                            "zoom-out",
+                            "−",
+                            zoom.zoomed_out() != zoom,
+                            Box::new(ZoomOut),
+                        ))
+                        .child(
+                            div()
+                                .debug_selector(|| "zoom-value".into())
+                                .w(rem(52.))
+                                .flex()
+                                .justify_center()
+                                .child(format!("{}%", zoom.percent())),
+                        )
+                        .child(button(
+                            "zoom-in",
+                            "+",
+                            zoom.zoomed_in() != zoom,
+                            Box::new(ZoomIn),
+                        ))
+                        .child(button(
+                            "zoom-reset",
+                            "Reset",
+                            zoom != Zoom::default(),
+                            Box::new(ZoomReset),
+                        )),
+                ),
+        )
     }
 
     /// The header, the rows and the Add task row share one centered `column`. The scroll area
@@ -1028,8 +1181,10 @@ impl TodoApp {
     /// pane's right edge.
     fn render_tasks(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let task_bar = scrollbar(&self.task_scroll, px(4.), theme);
+        let task_bar = scrollbar(&self.task_scroll, rem(4.), self.rem_size(cx), theme);
         let now = (self.now)();
+        let settings = (self.current == View::Settings).then(|| self.render_settings(cx));
+        let theme = cx.theme();
         div()
             .flex_1()
             .min_w_0()
@@ -1039,29 +1194,35 @@ impl TodoApp {
             .gap_2()
             .py_4()
             .child(column("header").child(self.render_header(theme)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .relative()
-                    .child(
-                        div()
-                            .id("tasks")
-                            .debug_selector(|| "tasks".into())
-                            .size_full()
-                            .flex()
-                            .flex_col()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.task_scroll)
-                            // One child per task, then the Add task row at index
-                            // `tasks.len()`: `scroll_to_item` indexes these.
-                            .children(self.tasks.iter().enumerate().map(|(ix, task)| {
-                                column("row").child(self.render_task(ix, task, now, cx))
-                            }))
-                            .child(column("add").child(self.render_add(cx))),
-                    )
-                    .children(task_bar),
-            )
+            .children(settings)
+            .when(self.current != View::Settings, |d| {
+                d.child(
+                    // The explicit width keeps every row full width. Without it, a title that
+                    // wraps shrinks the other rows to their content.
+                    div()
+                        .flex_1()
+                        .w_full()
+                        .min_h_0()
+                        .relative()
+                        .child(
+                            div()
+                                .id("tasks")
+                                .debug_selector(|| "tasks".into())
+                                .size_full()
+                                .flex()
+                                .flex_col()
+                                .overflow_y_scroll()
+                                .track_scroll(&self.task_scroll)
+                                // One child per task, then the Add task row at index
+                                // `tasks.len()`: `scroll_to_item` indexes these.
+                                .children(self.tasks.iter().enumerate().map(|(ix, task)| {
+                                    column("row").child(self.render_task(ix, task, now, cx))
+                                }))
+                                .child(column("add").child(self.render_add(cx))),
+                        )
+                        .children(task_bar),
+                )
+            })
     }
 
     /// The last row of every view: an accent plus and a muted "Add task" that a click turns
@@ -1075,8 +1236,8 @@ impl TodoApp {
             .debug_selector(|| "add-task".into())
             .flex()
             .items_center()
-            .gap(px(ROW_GAP))
-            .px(px(ROW_PAD))
+            .gap(rem(ROW_GAP))
+            .px(rem(ROW_PAD))
             .py_2()
             .rounded_md()
             .border_1()
@@ -1094,7 +1255,7 @@ impl TodoApp {
             .child(
                 svg()
                     .path(assets::PLUS)
-                    .size(px(CHECK))
+                    .size(rem(CHECK))
                     .flex_none()
                     .text_color(theme.accent),
             )
@@ -1189,7 +1350,7 @@ impl TodoApp {
                 div()
                     .flex()
                     .flex_col()
-                    .w(px(240.))
+                    .w(rem(240.))
                     .child(input.clone())
                     .children(error.as_ref().map(|e| {
                         div()
@@ -1201,6 +1362,8 @@ impl TodoApp {
             _ if due.is_some() || list.is_some() => Some(
                 div()
                     .flex()
+                    .flex_wrap()
+                    .gap_x_2()
                     .items_center()
                     .justify_between()
                     .text_sm()
@@ -1213,7 +1376,7 @@ impl TodoApp {
                             .child(
                                 svg()
                                     .path(assets::CALENDAR)
-                                    .size(px(14.))
+                                    .size(rem(14.))
                                     .flex_none()
                                     .text_color(color),
                             )
@@ -1222,7 +1385,7 @@ impl TodoApp {
                                 d.child(
                                     svg()
                                         .path(assets::REPEAT)
-                                        .size(px(14.))
+                                        .size(rem(14.))
                                         .flex_none()
                                         .text_color(theme.success),
                                 )
@@ -1239,7 +1402,7 @@ impl TodoApp {
                                 d.child(
                                     svg()
                                         .path(assets::INBOX)
-                                        .size(px(14.))
+                                        .size(rem(14.))
                                         .flex_none()
                                         .text_color(theme.text_muted),
                                 )
@@ -1256,7 +1419,7 @@ impl TodoApp {
     fn render_name(&self, view: View, theme: &Theme) -> gpui::Div {
         let list = match view {
             View::List(id) => self.lists.iter().find(|l| l.id == id),
-            View::Today => None,
+            View::Today | View::Settings => None,
         };
         let Some(list) = list else {
             return div().child(self.title(view).to_owned());
@@ -1288,7 +1451,7 @@ impl TodoApp {
             div()
                 .id(name)
                 .debug_selector(move || name.into())
-                .size(px(12.))
+                .size(rem(12.))
                 .flex_none()
                 .rounded_full()
                 .border_1()
@@ -1315,7 +1478,7 @@ impl TodoApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(3.))
+                    .gap(rem(3.))
                     .child(swatch("swatch-none", None))
                     .children(
                         ListColor::ALL
@@ -1336,7 +1499,7 @@ impl TodoApp {
     fn render_header(&self, theme: &Theme) -> gpui::Div {
         let title = self.render_name(self.current, theme).text_xl();
         match self.current {
-            View::List(_) => div().pb_2().child(title),
+            View::List(_) | View::Settings => div().pb_2().child(title),
             View::Today => {
                 let n = self.tasks.len();
                 div()
@@ -1349,7 +1512,7 @@ impl TodoApp {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(self.today_icon(px(24.), theme))
+                            .child(self.today_icon(rem(24.), theme))
                             .child(title),
                     )
                     .child(
@@ -1363,7 +1526,7 @@ impl TodoApp {
     }
 
     /// Today's calendar icon: in `danger` while a task is overdue, else in the accent.
-    fn today_icon(&self, size: Pixels, theme: &Theme) -> gpui::Div {
+    fn today_icon(&self, size: Rems, theme: &Theme) -> gpui::Div {
         let now = (self.now)();
         let today = now.date();
         let overdue = self.live.iter().any(|t| {
@@ -1411,14 +1574,14 @@ impl TodoApp {
                 div()
                     .flex()
                     .items_start()
-                    .gap(px(ROW_GAP))
-                    .px(px(ROW_PAD))
+                    .gap(rem(ROW_GAP))
+                    .px(rem(ROW_PAD))
                     .py_2()
                     .child(
                         div()
                             .id("check")
-                            .mt(px(3.))
-                            .size(px(CHECK))
+                            .mt(rem(3.))
+                            .size(rem(CHECK))
                             .flex_none()
                             .rounded_full()
                             .border_1()
@@ -1456,32 +1619,33 @@ impl TodoApp {
             .child(
                 div()
                     .h(px(1.))
-                    .ml(px(ROW_PAD + CHECK + ROW_GAP))
+                    .ml(rem(ROW_PAD + CHECK + ROW_GAP))
                     .bg(theme.border),
             )
     }
 }
 
 /// A calendar page with `day` on it: a solid header strip over the number.
-fn calendar_icon(day: u32, size: Pixels, color: Hsla) -> gpui::Div {
+fn calendar_icon(day: u32, size: Rems, color: Hsla) -> gpui::Div {
+    let part = |fraction: f32| rems(size.0 * fraction);
     div()
         .flex_none()
         .size(size)
         .flex()
         .flex_col()
-        .rounded(size * 0.18)
+        .rounded(part(0.18))
         .border_1()
         .border_color(color)
         .overflow_hidden()
-        .child(div().h(size * 0.22).bg(color))
+        .child(div().h(part(0.22)).bg(color))
         .child(
             div()
                 .flex_1()
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(size * 0.5)
-                .line_height(size * 0.5)
+                .text_size(part(0.5))
+                .line_height(part(0.5))
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(color)
                 .child(day.to_string()),
@@ -1511,6 +1675,37 @@ fn local_db_path() -> std::path::PathBuf {
 /// The `Store::setting` key for a hidden sidebar, `"1"` when hidden.
 const SIDEBAR_HIDDEN: &str = "sidebar_hidden";
 
+/// How the shortcut hints name the `secondary` modifier.
+const SECONDARY: &str = if cfg!(target_os = "macos") {
+    "⌘"
+} else {
+    "Ctrl+"
+};
+
+/// A clickable box that dispatches `action`, or does nothing while `enabled` is false. The
+/// caller sets its size and content.
+fn action_button(
+    id: &'static str,
+    enabled: bool,
+    action: Box<dyn Action>,
+    theme: &Theme,
+) -> Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .when(enabled, |d| {
+            d.cursor_pointer()
+                .hover(|s| s.bg(theme.surface_hover))
+                .on_click(move |_, window, cx| {
+                    window.dispatch_action(action.boxed_clone(), cx);
+                })
+        })
+}
+
 struct AppHub(Entity<Hub>);
 
 impl Global for AppHub {}
@@ -1530,41 +1725,49 @@ fn column(name: &'static str) -> gpui::Div {
     div()
         .debug_selector(|| name.into())
         .w_full()
-        .max_w(px(COLUMN_MAX_WIDTH))
+        .max_w(rem(COLUMN_MAX_WIDTH))
         .mx_auto()
         .px_4()
 }
 
 /// A thin scrollbar thumb at the right edge of a container tracked by `handle`, inset by
 /// `right`. A negative `right` puts it in the parent's padding, clear of the content. GPUI's
-/// `div` draws none. It reads the handle's last layout; GPUI re-renders the view on each
-/// scroll, so the thumb follows. `None` when the content fits.
-fn scrollbar(handle: &ScrollHandle, right: Pixels, theme: &Theme) -> Option<gpui::Div> {
+/// `div` draws none. It reads the handle's last layout, in pixels; GPUI re-renders the view
+/// on each scroll, so the thumb follows. `None` when the content fits.
+fn scrollbar(
+    handle: &ScrollHandle,
+    right: Rems,
+    rem_size: Pixels,
+    theme: &Theme,
+) -> Option<gpui::Div> {
     let (top, height) = thumb(
         handle.bounds().size.height,
         handle.max_offset().height,
         handle.offset().y,
+        rem(MIN_THUMB).to_pixels(rem_size),
     )?;
     Some(
         div()
             .absolute()
             .top(top)
             .right(right)
-            .w(px(6.))
+            .w(rem(6.))
             .h(height)
             .rounded_full()
             .bg(theme.text_muted.opacity(0.5)),
     )
 }
 
+/// The shortest scrollbar thumb at 100%, so a long list keeps one that can be grabbed.
+const MIN_THUMB: f32 = 24.;
+
 /// The thumb's (top, height) for a viewport of height `view` that can scroll `max` further,
-/// at scroll offset `offset_y` (0 at the top, negative below it).
-fn thumb(view: Pixels, max: Pixels, offset_y: Pixels) -> Option<(Pixels, Pixels)> {
-    const MIN_THUMB: f32 = 24.;
+/// at scroll offset `offset_y` (0 at the top, negative below it). It is at least `min` tall.
+fn thumb(view: Pixels, max: Pixels, offset_y: Pixels, min: Pixels) -> Option<(Pixels, Pixels)> {
     if max <= px(0.) || view <= px(0.) {
         return None;
     }
-    let height = (view * (view / (view + max))).max(px(MIN_THUMB)).min(view);
+    let height = (view * (view / (view + max))).max(min).min(view);
     let progress = (-offset_y / max).clamp(0., 1.);
     Some(((view - height) * progress, height))
 }
