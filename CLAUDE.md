@@ -33,6 +33,7 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - `INBOX` is a built-in virtual list. It is never stored as a `List`, never renamed and never deleted.
 - A task's due is two wire fields: `due` (a date) and `due_time` (an optional `NaiveTime`, `#[serde(default)]` so older rows parse). Read and write them together through `Task::due_at` and `Task::set_due`, which use `Due`. `Due` sorts by date, then timed before untimed, then time.
 - `repeat` is an optional `Repeat` (`#[serde(default)]`): every N days, weekly on a set of weekdays, or monthly on a day (shorter months use their last day). On the wire it is one canonical string (`days:2`, `weekly:mon,thu`, `monthly:31`), and the merge tiebreak compares that string last. It needs a due date: `set_due(None)` clears it. `Task::schedule` and `Task::set_schedule` read and write due and repeat together.
+- `created_at` is an optional timestamp (`#[serde(default)]`), set by `Task::new`, for the "date added" sort. Older rows have none and sort as the oldest. The merge tiebreak compares it last.
 - `Task::complete` checks a task off. A repeating task stays undone and its due date moves to the next occurrence after both today and the old date, keeping its time. So an overdue chore counts from today, and one checked off early still moves forward. The notification ledger keys on (task id, due), so each occurrence re-arms.
 
 ### `crates/todo-store`
@@ -71,13 +72,27 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 
 **Toolbar**
 - A bar across the top of the window: the sidebar toggle (`secondary-\`), then back (`secondary-[`) and forward (`secondary-]`). A button with nothing to go to is dim and does nothing.
-- The `…` button at the far right opens the view menu (`Mode::Menu`, drawn by `render_menu` over a backdrop). For a stored list it has "Rename, icon and colour" (the rename input) and "Delete list…". Every view has "Sync now" (`Hub::sync_now`, dim when local-only) and "Delete completed tasks" (tombstones the done tasks in view, dim with none). Each item shows its key, read from the keymap. A click outside or Escape closes it.
+- The `…` button at the far right, after the Display button, opens the view menu (`Mode::Menu`, drawn by `render_menu` over a backdrop). Opening it closes the Display menu. Settings has no `…` button. For a stored list it has "Rename, icon and colour" (the rename input) and "Delete list…". Every view has "Sync now" (`Hub::sync_now`, dim when local-only) and "Delete completed tasks" (tombstones the done tasks that belong to the view, also those that Show completed hides; dim with none). Each item shows its key, read from the keymap. A click outside or Escape closes it.
 - Delete list asks first, from the menu and from `secondary-shift-backspace`: the menu shows `Menu::ConfirmDelete`. Enter or Delete confirms; Escape, Cancel or a click outside keeps the list.
 - The hidden state is the store setting `sidebar_hidden`, so it survives a relaunch and stays on this device.
 - `TodoApp::history` (`history.rs`) records the views shown, per window and unsynced. `switch_to` records a visit; back and forward use `show`, which does not. `refresh` drops lists that no longer exist from the history.
+- Left of the `…` button, the Display button (`ToggleDisplay`) opens the Display menu: Sort by, Group by and Show completed for the current view. A pick applies at once and the menu stays open. A backdrop click or `escape` (`CloseDisplay`) closes it. Settings has no tasks, so it has no Display button, and opening it closes the menu.
+
+**Display** (`display.rs`)
+- `Display { sort, group, show_completed }` is per view and per device: the store setting `display:today` or `display:<list id>`, as `sort=due;group=none;completed=1`. A bad field keeps the view's default. It never syncs.
+- Sorts: Smart (the default and the old order: done, undated last, due, title), Due date, Title (case ignored), Date added. Each ends on the task id.
+- Groups: Today offers None or List (Inbox, then sidebar order); a list offers None or Due date (Overdue, Today, Tomorrow, Later, No date, Completed).
+- Show completed is on by default in a list and off in Today. In Today it adds done tasks due up to today and last changed today.
+- `display::arrange` is pure and returns `Section`s. `TodoApp` flattens them into `tasks`, and `headings` holds each group's first index. A heading is drawn inside its first row's child, so `scroll_to_item` indexes stay one per task.
+
+**Settings and zoom**
+- `View::Settings` is a view in the main window, like Today: the last sidebar row (under the new-list input) or `secondary-,` opens it. It is not in `sidebar()`, so `secondary-1` to `9` are unchanged, and it has no Add task row.
+- It holds the zoom (`zoom.rs`): one of 80% to 200% in steps, 100% by default. `secondary-=` (or `secondary-+`), `secondary--` and `secondary-0` change it in every mode; the view's `−`, `+` and Reset buttons do the same.
+- `Hub` owns the zoom, so every window shares it. It is the store setting `zoom`, read in `Hub::new`. `Hub::set_zoom` saves it and emits `HubEvent::Zoomed`, and each `TodoApp` redraws.
+- `TodoApp::render` calls `window.set_rem_size(zoom.rem_size())`. Every size in the UI is in rems, written with `zoom::rem(px_at_100)`, so that one value scales it all. Do not add `px(...)` sizes to the UI; only 1px lines and the window size stay in pixels. The scrollbar's minimum thumb and the input's caret follow the rem size too.
 
 **Lists and Today**
-- The sidebar shows Today, Inbox, then the live lists by name. `TodoApp::current` is a `View` (`Today` or `List(ListId)`) and decides where new tasks go.
+- The sidebar shows Today, Inbox, then the live lists by name. `TodoApp::current` is a `View` (`Today`, `List(ListId)` or `Settings`) and decides where new tasks go.
 - Today is virtual, like `INBOX`, and the launch view. It shows live, undone tasks due today or earlier from every list (`notify::is_due`, the same rule as the tray count). A task added there goes to Inbox, due today. Its calendar icon shows the day number, in `danger` while a task is overdue. The view reloads on `HubEvent::Tick` (the 60s notify tick), so it rolls over at midnight.
 - A live task whose list is missing shows in Inbox.
 - A list has an optional emoji and a palette colour (`ListColor`, colours in `theme::list_color`). `list_name.rs` parses and formats the one text form, `[emoji] name [#colour]`, for example `🧺 Chores #blue`. The emoji is the leading token when it has no ASCII or alphanumeric character. A bare `#` means no colour.
@@ -91,7 +106,7 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - `due.rs` parses `today`, `tmr`, weekdays, `+3`, `2w`, `12/24` and `2026-12-24`, each with an optional time after it (`1pm`, `9:30 am`, `13:00`). A time alone means today. An empty entry clears the date. An invalid entry stays open, with the error shown in `danger`.
 - A leading `every` rule repeats the task: `every day`, `every 2 days`, `every mon,thu`, `every week`, `every month` or `every 15th`. A date after the rule sets the first occurrence; without one it is the first match from today, and `week` and `month` repeat on that day. The input opens with the repeat written out (`every 2 days 2026-12-08`), so Enter keeps it. A repeating row shows a repeat icon in `success`. `space` calls `Task::complete`.
 - Each row shows a label at the right: overdue in `danger`, today in the accent, later dates muted. A timed task shows `1 PM` today and `Tue 1 PM` later, and is overdue once its time passes. The hub emits `HubEvent::Tick` every 60s, so the view redraws when that happens.
-- Tasks sort by (done, undated last, due, title), with `Due`'s order inside a day. `TodoApp::now` is the injectable clock.
+- By default tasks sort by (done, undated last, due, title), with `Due`'s order inside a day. The Display menu changes this per view. `TodoApp::now` is the injectable clock.
 
 **Notifications** (`notify.rs`, using `notify-rust`)
 - A live, undone, date-only task due today or earlier is announced once local time reaches 09:00 (`NOTIFY_HOUR`). A timed task is announced at its time. The app checks at startup and every 60s.
@@ -117,6 +132,10 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - `src/tests.rs` drives the real app with simulated keystrokes.
 - `.claude/skills/verify/` drives the real app in a headless KWin session.
 
+### `crates/lint`
+
+- The binary behind `cargo lint`. `comments.rs` is a small lexer for Rust and Swift. It knows strings, raw strings, Swift interpolation, char literals and nested block comments, so a `//` in a string is not a comment.
+
 ### `ios`
 
 **Project**
@@ -139,11 +158,13 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - `Models/` has the SwiftData `TaskItem` and `TaskList`, the display rules, and `TodoStore`. In `TodoStore`, every local edit stamps `updated_at`, deletes are tombstones, and `merge` applies a server snapshot.
 - A list has an optional emoji and a `ListColor`, as `WireList.emoji` and `WireList.color`. Older rows lack both and decode to nil. `WireList.tiebreak` compares name, emoji, then the colour's wire name, like `todo-core`. `TaskList` stores the colour as `colorName` and exposes `color`.
 - The emoji shows before the list name (`TaskList.title`) in the Lists row, the list's title and the task row's list label. The row icon takes `Theme.list(color)`. Edit List (`EditListSheet`, from the list's Edit action) holds a draft like Edit Task: name, one emoji Character and a colour picker. New List is still an alert, with a name only.
-- Each task list's navigation bar has a `…` menu (`viewMenu`). For a stored list it has Edit List (`EditListSheet`) and Delete List, which asks with the same dialog as the Lists screen (`confirmsListDelete`). Every view has Sync Now (disabled when local-only) and Delete Completed Tasks (`TodoStore.delete([TaskItem])`, one save; disabled with none done). It hides while the Add task field is open, where Done takes its place.
+- Each task list's navigation bar has a `…` menu (`viewMenu`). For a stored list it has Edit List (`EditListSheet`) and Delete List, which asks with the same dialog as the Lists screen (`confirmsListDelete`). Every view has Sync Now (disabled when local-only) and Delete Completed Tasks (`TodoStore.delete([TaskItem])`, one save). It deletes the done tasks that belong to the screen, also those Show Completed hides, and is disabled with none. The menu sits after the Display menu and hides while the Add task field is open, where Done takes its place.
 - `TaskItem.setDone` follows `Task::complete`: a repeating task moves to its next occurrence instead of being checked off. The Due and Edit sheets have a Repeat menu (Never, Daily, Weekly, Monthly on the due day, plus any repeat set on the desktop). A repeating row shows a `repeat` symbol in `Theme.success`.
 - Today is a `ListRef` case, like `.inbox`, and the launch screen: `RootView` starts its `NavigationStack` path at `[.today]`, so Back reaches Lists. It shows `dueNow` (the widget's rule), adds tasks to Inbox due today, and recomputes the day on scene activation and `.NSCalendarDayChanged`.
 - `TodoStore.didChange` runs after any save that changed something, whether a local edit or a sync merge. It reloads the widget timelines and replans reminders.
 - A task row shows the first line of `notes` under the title, muted, one line (`NotesPreview` in `Shared/`). `[text](url)` and bare `http(s)://` URLs are links in `Theme.accent` that open in Safari; no other Markdown is rendered. A tap on a link doesn't open the Edit sheet.
+- The nav bar's Display menu (`id:display`, `DisplayOptions` and `arrange` in `Models/Display.swift`) mirrors the desktop's: Sort By and Group By submenus and a Show Completed toggle, with the same defaults and stored text. Each screen keeps its options in UserDefaults (`@AppStorage`, key `display:today` or `display:<list id>`). They never sync. Grouped, each group is a `Section` with a title, and the Add task row gets its own section.
+- `WireTask.createdAt` (`created_at`) and `TaskItem.createdAt` back the Date Added sort. `TodoStore.addTask` sets it.
 - Each task list ends in an "Add task" row (`addTask`). A tap turns it into the `quickAdd` field in place. Return adds the task and keeps the field and keyboard up; the nav-bar Done (`doneAdding`), or anything else that takes focus, closes it.
 - Sheets close one of two ways. Edit Task holds a draft: Cancel and Save, and `interactiveDismissDisabled` blocks a swipe-down while the draft has changes. Due and Settings apply at once: a Due day pick applies and closes, the time applies and stays open (Done closes), and Settings saves the URL whenever the sheet closes, by Done or by swipe-down.
 - The SwiftData store lives in the App Group (`Storage.appContainer`). If the group is unavailable, it falls back to SwiftData's default location.
@@ -177,7 +198,8 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 
 - Build and test: `cargo build`, `cargo test`, `cargo run -p desktop`, `cargo run -p server`.
 - Before each commit, run `cargo fmt --all` and `cargo lint`.
-  - `cargo lint` is an alias in `.cargo/config.toml`: clippy on all targets, with warnings as errors.
+  - `cargo lint` is an alias in `.cargo/config.toml` that runs `crates/lint`. It runs clippy on all targets, with warnings as errors, then the comment check.
+  - The comment check reads every tracked `.rs` and `.swift` file outside `vendor/`. It allows doc comments (`///`, `//!`, `/** */`). It refuses any other comment that has no `http(s)` link. Adjacent `//` lines count as one comment. Do not write a comment to explain our own code: change a name, a type or a test. Keep a comment only for a constraint that we cannot change, such as GPUI or Apple behavior, and put a link to the proof in it.
   - The lints are set once in the root `Cargo.toml` under `[workspace.lints]`: clippy pedantic, a few allows that each give a reason, and `unsafe_code = "forbid"`.
 - `vendor/xattr` is patched in to fix a libc problem on Linux. Leave it alone.
 - On macOS, GPUI needs the Metal toolchain: `xcodebuild -downloadComponent MetalToolchain`.

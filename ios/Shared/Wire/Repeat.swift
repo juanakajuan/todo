@@ -8,7 +8,6 @@ enum Weekday: String, CaseIterable, Comparable, Sendable {
     static func < (a: Weekday, b: Weekday) -> Bool { a.rank < b.rank }
 
     init(_ day: CalendarDay) {
-        // Calendar counts 1 = Sunday.
         let sundayFirst = Calendar.gregorianUTC.component(.weekday, from: day.date(in: .gregorianUTC)!)
         self = Weekday.allCases[(sundayFirst + 5) % 7]
     }

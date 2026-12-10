@@ -61,7 +61,6 @@ struct CalendarDay: Hashable, Comparable, Codable, Sendable {
             let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2])
         else { return nil }
         let candidate = CalendarDay(year: year, month: month, day: day)
-        // Round-tripping through Calendar rejects 2026-02-30.
         guard let date = candidate.date(in: .gregorianUTC), CalendarDay(date, in: .gregorianUTC) == candidate
         else { return nil }
         self = candidate
@@ -235,16 +234,19 @@ struct WireTask: Equatable, Codable, Sendable {
     var updatedAt: Timestamp
     var deleted: Bool
     var recurrence: Repeat? = nil
+    /// When the task was made, for the "date added" sort. Older rows have none.
+    var createdAt: Timestamp? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, title, notes, due, priority, done, deleted
         case recurrence = "repeat"
         case listID = "list_id"
         case dueTime = "due_time"
+        case createdAt = "created_at"
         case updatedAt = "updated_at"
     }
 
-    // `due` and `due_time` must be explicit nulls, not omitted keys, to match what Rust writes.
+    /// Writes `due`, `due_time`, `repeat` and `created_at` as explicit nulls, not omitted keys, as Rust does.
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
@@ -256,6 +258,7 @@ struct WireTask: Equatable, Codable, Sendable {
         try c.encode(priority, forKey: .priority)
         try c.encode(done, forKey: .done)
         try c.encode(recurrence, forKey: .recurrence)
+        try c.encode(createdAt, forKey: .createdAt)
         try c.encode(updatedAt, forKey: .updatedAt)
         try c.encode(deleted, forKey: .deleted)
     }

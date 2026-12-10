@@ -168,7 +168,6 @@ mod tests {
 
     #[test]
     fn ios_theme_mirrors_desktop_theme() {
-        // Destructured so a new field fails to compile until it is listed here.
         let Theme {
             background,
             surface,

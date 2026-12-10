@@ -31,7 +31,9 @@ Each feature file starts with an H1 title and one paragraph that describes the u
 - [Tasks](./tasks.md): add, select, complete, rename and delete a task.
 - [Lists](./lists.md): create, switch, rename and delete lists in the sidebar.
 - [Today](./today.md): the built-in view of tasks due today or overdue, with its count.
+- [Display menu](./display.md): sort, group and show completed, per view and per device.
 - [Due dates](./due-dates.md): set, change and clear a due date, the error state, labels, and sort order.
 - [Notifications](./notifications.md): announce due and overdue tasks from 09:00, once per task and due date.
 - [Sync](./sync.md): push local edits to the server and pull edits from other devices.
+- [Settings and zoom](./settings.md): the Settings view and the UI scale, with its keys and buttons.
 - [Tray](./tray.md): the tray icon with the due count, and the app staying alive when its window closes. Not reachable in the nested session.

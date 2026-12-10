@@ -25,7 +25,6 @@ final class SheetDismissTests: XCTestCase {
         openSettings()
         XCTAssertEqual(app.textFields["serverURL"].value as? String, "example.invalid:8787")
 
-        // Leave the simulator local-only for the other tests.
         clear(app.textFields["serverURL"])
         app.buttons["Done"].tap()
         openSettings()

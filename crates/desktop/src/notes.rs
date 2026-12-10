@@ -126,7 +126,6 @@ mod tests {
         for line in ["[a](file:///x)", "[a](ftp://x.com)", "[a]()", "[a]"] {
             assert_eq!(spans(line), [Span::Text(line)], "{line}");
         }
-        // The bare-URL rule still finds a URL after `(`.
         assert_eq!(
             spans("[](https://x.com)"),
             [

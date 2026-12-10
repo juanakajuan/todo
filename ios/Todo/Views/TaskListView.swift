@@ -19,8 +19,20 @@ struct TaskListView: View {
     /// The Add task row at the end of the list is open as the new-task field.
     @State private var adding = false
     @FocusState private var quickAddFocused: Bool
+    /// This view's `DisplayOptions.encoded`, on this device only.
+    @AppStorage private var displayText: String
+
+    init(ref: ListRef) {
+        self.ref = ref
+        _displayText = AppStorage(wrappedValue: "", DisplayOptions.key(for: ref))
+    }
 
     private var liveLists: [TaskList] { allLists.filter { !$0.deleted } }
+
+    private var options: DisplayOptions {
+        get { DisplayOptions(decoding: displayText, for: ref) }
+        nonmutating set { displayText = newValue.encoded }
+    }
 
     private var title: String {
         switch ref {
@@ -36,31 +48,29 @@ struct TaskListView: View {
         return liveLists.first { $0.id == id }
     }
 
-    private var tasks: [TaskItem] {
-        if ref == .today { return dueNow(allTasks, today: today) }
-        let live = Set(liveLists.map(\.id))
-        return displayOrder(
-            allTasks.filter { !$0.deleted && home(of: $0.listID, liveLists: live) == ref.id })
+    private var sections: [TaskSection] {
+        arrange(
+            allTasks, ref: ref, lists: displayOrder(liveLists), options: options, today: today)
     }
 
     var body: some View {
-        let tasks = tasks
-        // Redraws each minute, so a timed task turns overdue when its time passes.
+        let sections = sections
         TimelineView(.everyMinute) { timeline in
-            list(tasks, now: timeline.date)
+            list(sections, now: timeline.date)
         }
         .tracksToday($today)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.large)
         .refreshable { await sync.sync() }
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { displayMenu }
             if adding {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { quickAddFocused = false }
                         .accessibilityIdentifier("doneAdding")
                 }
             } else {
-                ToolbarItem(placement: .topBarTrailing) { viewMenu(tasks) }
+                ToolbarItem(placement: .topBarTrailing) { viewMenu }
             }
         }
         .sheet(item: $editing) { EditTaskSheet(task: $0) }
@@ -72,48 +82,66 @@ struct TaskListView: View {
         }
     }
 
-    private func list(_ tasks: [TaskItem], now: Date) -> some View {
-        let live = Set(liveLists.map(\.id))
-        return List {
+    /// Sort, group and show completed for this view. A pick applies at once.
+    private var displayMenu: some View {
+        Menu {
+            Picker(selection: Binding { options.sort } set: { options.sort = $0 }) {
+                ForEach(DisplaySort.allCases) { Text($0.label).tag($0) }
+            } label: {
+                Label("Sort By", systemImage: "arrow.up.arrow.down")
+            }
+            .pickerStyle(.menu)
+            Picker(selection: Binding { options.group } set: { options.group = $0 }) {
+                ForEach(DisplayGroup.choices(for: ref)) { Text($0.label).tag($0) }
+            } label: {
+                Label("Group By", systemImage: "square.grid.3x1.below.line.grid.1x2")
+            }
+            .pickerStyle(.menu)
             Section {
-                ForEach(tasks) { task in
-                    TaskRow(
-                        task: task, now: now,
-                        list: badge(for: task, live: live),
-                        onToggle: { toggle(task) }, onEdit: { editing = task })
-                        .listRowBackground(Theme.surface)
-                        .contextMenu {
-                            doneButton(task)
-                            dueButton(task)
-                            Button("Edit", systemImage: "square.and.pencil") { editing = task }
-                            Divider()
-                            deleteButton(task)
-                        }
-                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                            doneButton(task).tint(Theme.accent)
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            deleteButton(task).tint(Theme.danger)
-                            dueButton(task).tint(Theme.warning)
-                        }
+                Toggle(
+                    "Show Completed",
+                    isOn: Binding { options.showCompleted } set: { options.showCompleted = $0 })
+            }
+        } label: {
+            Label("Display", systemImage: "line.3.horizontal.decrease.circle")
+        }
+        .accessibilityIdentifier("display")
+    }
+
+    private func list(_ sections: [TaskSection], now: Date) -> some View {
+        let live = Set(liveLists.map(\.id))
+        let groups = sections.isEmpty ? [TaskSection(heading: nil, tasks: [])] : sections
+        let undone = sections.reduce(0) { $0 + $1.tasks.filter { !$0.done }.count }
+        return List {
+            ForEach(groups) { section in
+                Section {
+                    rows(section.tasks, now: now, live: live)
+                    if section.heading == nil {
+                        addRow.listRowBackground(Theme.surface)
+                    }
+                } header: {
+                    header(section, first: section.id == groups.first?.id, undone: undone)
                 }
-                addRow.listRowBackground(Theme.surface)
-            } header: {
-                if ref == .today {
-                    Text("✓ \(tasks.count) \(tasks.count == 1 ? "task" : "tasks")")
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.textMuted)
-                        .textCase(nil)
-                        .accessibilityIdentifier("todaySummary")
-                }
+            }
+            if groups.first?.heading != nil {
+                Section { addRow.listRowBackground(Theme.surface) }
             }
         }
         .themedList()
     }
 
+    /// The done tasks that belong to this view, also those Show Completed hides.
+    private var completedInView: [TaskItem] {
+        var all = options
+        all.showCompleted = true
+        return arrange(allTasks, ref: ref, lists: displayOrder(liveLists), options: all, today: today)
+            .flatMap(\.tasks)
+            .filter(\.done)
+    }
+
     /// The "…" menu: list actions for a stored list, then actions every view has.
-    private func viewMenu(_ tasks: [TaskItem]) -> some View {
-        let done = tasks.filter(\.done)
+    private var viewMenu: some View {
+        let done = completedInView
         return Menu {
             if let list = currentList {
                 Section {
@@ -135,6 +163,60 @@ struct TaskListView: View {
             Label("More", systemImage: "ellipsis")
         }
         .accessibilityIdentifier("viewMenu")
+
+    /// Today's count over the first section, then the section's group title, if any.
+    @ViewBuilder
+    private func header(_ section: TaskSection, first: Bool, undone: Int) -> some View {
+        let summary = first && ref == .today
+        if summary || section.heading != nil {
+            VStack(alignment: .leading, spacing: 12) {
+                if summary {
+                    Text("✓ \(undone) \(undone == 1 ? "task" : "tasks")")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.textMuted)
+                        .accessibilityIdentifier("todaySummary")
+                }
+                if let heading = section.heading {
+                    Text(title(of: heading))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(heading == .due(.overdue) ? Theme.danger : Theme.textMuted)
+                        .accessibilityIdentifier("sectionHeading")
+                }
+            }
+            .textCase(nil)
+        }
+    }
+
+    private func title(of heading: SectionHeading) -> String {
+        switch heading {
+        case .due(let group): group.label
+        case .list(let id) where id == WireID.inbox.uuid: "Inbox"
+        case .list(let id): liveLists.first { $0.id == id }?.title ?? "List"
+        }
+    }
+
+    private func rows(_ tasks: [TaskItem], now: Date, live: Set<UUID>) -> some View {
+        ForEach(tasks) { task in
+            TaskRow(
+                task: task, now: now,
+                list: badge(for: task, live: live),
+                onToggle: { toggle(task) }, onEdit: { editing = task })
+                .listRowBackground(Theme.surface)
+                .contextMenu {
+                    doneButton(task)
+                    dueButton(task)
+                    Button("Edit", systemImage: "square.and.pencil") { editing = task }
+                    Divider()
+                    deleteButton(task)
+                }
+                .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                    doneButton(task).tint(Theme.accent)
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    deleteButton(task).tint(Theme.danger)
+                    dueButton(task).tint(Theme.warning)
+                }
+        }
     }
 
     /// Inbox and Today are built in and always exist; a list goes away when it is deleted.
@@ -203,14 +285,11 @@ struct TaskListView: View {
     }
 
     private func submit() {
-        // A task added in Today goes to Inbox and is due today, so it stays in view.
         store.addTask(title: draft, in: ref.id, due: ref == .today ? today : nil)
         draft = ""
-        // Return dismisses the keyboard by default; keep it up for the next task.
         quickAddFocused = true
     }
 
-    // Swipe and long-press offer the same actions, so either gesture finds them all.
     private func doneButton(_ task: TaskItem) -> some View {
         Button(
             task.done ? "Undo" : "Done",
@@ -292,7 +371,6 @@ struct TaskRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            // The divider starts at the title, not under the checkbox.
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
         .contentShape(Rectangle())

@@ -158,7 +158,6 @@ mod backend {
 
     impl Sni {
         fn send(&self, command: TrayCommand) {
-            // The receiver only goes away when the app is quitting.
             self.commands.send(command).ok();
         }
     }

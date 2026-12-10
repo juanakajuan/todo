@@ -24,7 +24,7 @@ final class ThemeTests: XCTestCase {
 
         let today = app.cells.containing(.button, identifier: "Today").firstMatch
         XCTAssertTrue(today.waitForExistence(timeout: 3))
-        sleep(1)  // let the sheet finish presenting
+        sleep(1)
 
         let frame = today.frame
         let point = CGPoint(x: frame.maxX - 12, y: frame.midY)

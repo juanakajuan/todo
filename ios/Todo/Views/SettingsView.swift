@@ -37,7 +37,6 @@ struct SettingsView: View {
             .themedList()
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
-            // Like iOS Settings, there is nothing to cancel: closing the sheet any way saves.
             .onDisappear(perform: save)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

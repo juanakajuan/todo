@@ -15,7 +15,11 @@ use todo_store::Store;
 use crate::{
     notify::{Notice, due_count, notices, notifiable},
     tray::{Tray, TrayCommand},
+    zoom::Zoom,
 };
+
+/// The `Store::setting` key for the zoom, in `Zoom::to_setting` form.
+const ZOOM: &str = "zoom";
 
 const SYNC_INTERVAL: Duration = Duration::from_secs(30);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -31,6 +35,8 @@ pub enum HubEvent {
     Tick,
     /// The tray asked for the window.
     ShowRequested,
+    /// The zoom changed. Every open view redraws at the new scale.
+    Zoomed,
 }
 
 pub struct Hub {
@@ -39,6 +45,8 @@ pub struct Hub {
     /// The local clock. Tests replace it so "today" is deterministic.
     pub now: fn() -> NaiveDateTime,
     tray: Option<Tray>,
+    /// One zoom for every window, kept in the store's local settings.
+    zoom: Zoom,
 }
 
 impl EventEmitter<HubEvent> for Hub {}
@@ -69,7 +77,15 @@ impl Hub {
         tray: Option<Tray>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let zoom = match store.setting(ZOOM) {
+            Ok(value) => value.as_deref().and_then(Zoom::parse).unwrap_or_default(),
+            Err(e) => {
+                eprintln!("read setting: {e}");
+                Zoom::default()
+            }
+        };
         let hub = Self {
+            zoom,
             store: Arc::new(Mutex::new(store)),
             server,
             now: || Local::now().naive_local(),
@@ -106,6 +122,27 @@ impl Hub {
 
     pub fn has_tray(&self) -> bool {
         self.tray.is_some()
+    }
+
+    pub fn zoom(&self) -> Zoom {
+        self.zoom
+    }
+
+    /// Saves the zoom and tells every open view to redraw at it.
+    pub fn set_zoom(&mut self, zoom: Zoom, cx: &mut Context<Self>) {
+        if zoom == self.zoom {
+            return;
+        }
+        self.zoom = zoom;
+        if let Err(e) = self
+            .store
+            .lock()
+            .unwrap()
+            .set_setting(ZOOM, &zoom.to_setting())
+        {
+            eprintln!("save setting: {e}");
+        }
+        cx.emit(HubEvent::Zoomed);
     }
 
     /// Called after a local edit is saved.

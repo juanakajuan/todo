@@ -39,7 +39,6 @@ final class DueDateTests: XCTestCase {
         openDueSheet()
         let calendar = app.datePickers["dueCalendar"]
         calendar.swipeUp()
-        // Any day but today, which the calendar already shows as selected.
         let target = Calendar.current.component(.day, from: Date()) == 28 ? 27 : 28
         let day = calendar.buttons.matching(NSPredicate(format: "label ENDSWITH %@", " \(target)")).firstMatch
         XCTAssertTrue(day.waitForExistence(timeout: 3))
@@ -47,7 +46,7 @@ final class DueDateTests: XCTestCase {
 
         XCTAssertTrue(app.navigationBars["Due"].waitForNonExistence(timeout: 3), "the sheet closes on a pick")
         XCTAssertFalse(app.buttons["Set Date"].exists)
-        app.tap()  // let the notification alert's monitor run
+        app.tap()
         let row = app.cells.containing(.staticText, identifier: "Water plants").firstMatch
         XCTAssertTrue(row.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "\(target)")).firstMatch.exists)
     }

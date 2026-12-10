@@ -10,7 +10,6 @@ struct TodoApp: App {
 
     init() {
         let env = ProcessInfo.processInfo.environment
-        // UI tests and the unit-test host start from an empty database and never touch the saved one.
         let inMemory = env["TODO_IN_MEMORY"] != nil || env["XCTestConfigurationFilePath"] != nil
         let container = try! Storage.appContainer(inMemory: inMemory)
         let store = TodoStore(container: container)
@@ -50,8 +49,6 @@ struct RootView: View {
         }
         .preferredColorScheme(.dark)
         .tint(Theme.accent)
-        // Restarts whenever the scene changes phase: syncs on launch and on return to the
-        // foreground, then every 30s while active. Leaving the foreground cancels the loop.
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             store.reloadFromDisk()

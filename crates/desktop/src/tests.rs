@@ -4,7 +4,12 @@ use todo_core::{Due, INBOX, List, ListId, Repeat, Schedule, Task};
 use todo_store::Store;
 use uuid::Uuid;
 
-use crate::{TodoApp, View, bind_keys, hub::Hub, theme::Theme};
+use crate::{
+    TodoApp, View, bind_keys,
+    display::{Display, DueGroup, Heading, Sort},
+    hub::Hub,
+    theme::Theme,
+};
 
 const INBOX_VIEW: View = View::List(INBOX);
 
@@ -740,20 +745,23 @@ fn completing_the_selected_task_follows_it_to_the_bottom(cx: &mut TestAppContext
 fn scrollbar_thumb_tracks_the_scroll_position() {
     use crate::thumb;
     assert_eq!(
-        thumb(px(400.), px(0.), px(0.)),
+        thumb(px(400.), px(0.), px(0.), px(24.)),
         None,
         "no thumb when it fits"
     );
-    assert_eq!(thumb(px(400.), px(400.), px(0.)), Some((px(0.), px(200.))));
     assert_eq!(
-        thumb(px(400.), px(400.), px(-200.)),
+        thumb(px(400.), px(400.), px(0.), px(24.)),
+        Some((px(0.), px(200.)))
+    );
+    assert_eq!(
+        thumb(px(400.), px(400.), px(-200.), px(24.)),
         Some((px(100.), px(200.)))
     );
     assert_eq!(
-        thumb(px(400.), px(400.), px(-400.)),
+        thumb(px(400.), px(400.), px(-400.), px(24.)),
         Some((px(200.), px(200.)))
     );
-    let (_, tiny) = thumb(px(100.), px(100_000.), px(0.)).unwrap();
+    let (_, tiny) = thumb(px(100.), px(100_000.), px(0.), px(24.)).unwrap();
     assert_eq!(tiny, px(24.), "a long list keeps a grabbable thumb");
 }
 
@@ -766,7 +774,7 @@ fn dated(list_id: ListId, title: &str, due: Option<NaiveDate>) -> Task {
 /// The header's count line under the Today title.
 fn today_count(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> String {
     app.read_with(cx, |app, _| {
-        let n = app.tasks.len();
+        let n = app.tasks.iter().filter(|t| !t.done).count();
         format!("✓ {n} {}", if n == 1 { "task" } else { "tasks" })
     })
 }
@@ -1045,7 +1053,6 @@ fn back_and_forward_keys_move_through_the_views_shown(cx: &mut TestAppContext) {
     create_list(&app, cx, "Home");
     let home = View::List(list(&app, cx, "Home").id);
     cx.simulate_keystrokes("secondary-2");
-    // Today, Home, Inbox.
     cx.simulate_keystrokes("secondary-[");
     assert_eq!(current(&app, cx), home);
     cx.simulate_keystrokes("secondary-[");
@@ -1098,7 +1105,6 @@ fn a_deleted_list_leaves_the_history(cx: &mut TestAppContext) {
     create_list(&app, cx, "Home");
     create_list(&app, cx, "Work");
     let work = View::List(list(&app, cx, "Work").id);
-    // Today, Home, Work, Home, then deleting Home lands on Inbox.
     cx.simulate_keystrokes("secondary-3 secondary-shift-backspace enter");
     assert_eq!(current(&app, cx), INBOX_VIEW);
     cx.simulate_keystrokes("secondary-[");
@@ -1236,7 +1242,6 @@ fn n_edits_the_notes_and_enter_stores_them(cx: &mut TestAppContext) {
     let milk = task(&app, cx, "milk");
     assert_eq!(milk.notes, "see [docs](https://a.dev) or https://b.dev.");
     assert!(milk.updated_at > before);
-    // Back to browsing: `space` toggles instead of typing.
     cx.simulate_keystrokes("space");
     assert!(task(&app, cx, "milk").done);
 }
@@ -1274,6 +1279,245 @@ fn escape_cancels_a_notes_edit(cx: &mut TestAppContext) {
     cx.simulate_input("draft");
     cx.simulate_keystrokes("escape");
     assert_eq!(task(&app, cx, "milk").notes, "");
+}
+
+fn display_open(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> bool {
+    app.read_with(cx, |app, _| app.display_open)
+}
+
+/// Clicks a control, waiting first for the frame that draws it.
+fn click_drawn(cx: &mut VisualTestContext, name: &'static str) {
+    cx.run_until_parked();
+    click(cx, name);
+}
+
+#[gpui::test]
+fn the_display_menu_sorts_the_view_and_stays_open_until_escape(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["b", "C", "a"]);
+    assert_eq!(
+        titles(&app, cx),
+        ["C", "a", "b"],
+        "smart sorts titles bytewise"
+    );
+    click_drawn(cx, "display");
+    assert!(display_open(&app, cx));
+    click_drawn(cx, "display-sort-title");
+    assert_eq!(titles(&app, cx), ["a", "b", "C"]);
+    click_drawn(cx, "display-sort-added");
+    assert_eq!(titles(&app, cx), ["b", "C", "a"]);
+    assert!(display_open(&app, cx), "a pick leaves the menu open");
+    cx.simulate_keystrokes("escape");
+    assert!(!display_open(&app, cx));
+}
+
+#[gpui::test]
+fn a_click_outside_the_display_menu_closes_it_and_does_nothing_else(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    click_drawn(cx, "display");
+    click_drawn(cx, "add-task");
+    assert!(!display_open(&app, cx));
+    assert!(
+        !adding(&app, cx),
+        "the click went to the backdrop, not the row"
+    );
+    click_drawn(cx, "display");
+    click_drawn(cx, "display");
+    assert!(!display_open(&app, cx), "the button closes its own menu");
+}
+
+#[gpui::test]
+fn hiding_completed_tasks_drops_them_from_the_list(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["a", "b"]);
+    cx.simulate_keystrokes("j space");
+    assert_eq!(titles(&app, cx), ["b", "a"]);
+    click_drawn(cx, "display");
+    click_drawn(cx, "display-completed");
+    assert_eq!(titles(&app, cx), ["b"]);
+    click_drawn(cx, "display-completed");
+    assert_eq!(titles(&app, cx), ["b", "a"]);
+}
+
+#[gpui::test]
+fn grouping_by_due_draws_headings_and_the_keys_walk_the_groups_in_order(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    for (title, due) in [
+        ("undated", None),
+        ("tomorrow", Some(date(2026, 12, 6))),
+        ("overdue", Some(date(2026, 12, 1))),
+    ] {
+        app.update(cx, |app, cx| app.save(dated(INBOX, title, due), cx));
+    }
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("heading").is_none());
+    click_drawn(cx, "display");
+    click_drawn(cx, "display-group-due");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("heading").is_some());
+    let headings = app.read_with(cx, |app, _| app.headings.clone());
+    assert_eq!(
+        headings,
+        [
+            (0, Heading::Due(DueGroup::Overdue)),
+            (1, Heading::Due(DueGroup::Tomorrow)),
+            (2, Heading::Due(DueGroup::NoDate)),
+        ]
+    );
+    cx.simulate_keystrokes("escape j j");
+    assert_eq!(selected_title(&app, cx).as_deref(), Some("tomorrow"));
+}
+
+#[gpui::test]
+fn display_options_are_per_view_and_survive_a_relaunch(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("todo-display-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("db.sqlite");
+    {
+        let (app, cx) = start_with(cx, Store::open(&path).unwrap());
+        cx.simulate_keystrokes("secondary-2");
+        click_drawn(cx, "display");
+        click_drawn(cx, "display-sort-title");
+        cx.simulate_keystrokes("escape secondary-1");
+        let today = app.read_with(cx, |app, _| app.display);
+        assert_eq!(today, Display::default_for(View::Today));
+        let snapshot = app.read_with(cx, |app, _| app.store.lock().unwrap().snapshot().unwrap());
+        assert!(
+            snapshot.tasks.is_empty() && snapshot.lists.is_empty(),
+            "nothing syncs"
+        );
+    }
+    let (app, cx) = start_with(cx, Store::open(&path).unwrap());
+    cx.simulate_keystrokes("secondary-2");
+    assert_eq!(app.read_with(cx, |app, _| app.display.sort), Sort::Title);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn today_offers_grouping_by_list(cx: &mut TestAppContext) {
+    let (app, cx) = start(cx);
+    create_list(&app, cx, "Chores");
+    let chores = list(&app, cx, "Chores").id;
+    for (list_id, title) in [(chores, "sweep"), (INBOX, "call")] {
+        app.update(cx, |app, cx| {
+            app.save(dated(list_id, title, Some(date(2026, 12, 5))), cx);
+        });
+    }
+    cx.simulate_keystrokes("secondary-1");
+    click_drawn(cx, "display");
+    assert!(cx.debug_bounds("display-group-due").is_none());
+    click_drawn(cx, "display-group-list");
+    let headings = app.read_with(cx, |app, _| app.headings.clone());
+    assert_eq!(
+        headings,
+        [(0, Heading::List(INBOX)), (1, Heading::List(chores))]
+    );
+    assert_eq!(titles(&app, cx), ["call", "sweep"]);
+}
+
+fn zoom(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> u16 {
+    let hub = hub(app, cx);
+    hub.read_with(cx, |hub, _| hub.zoom().percent())
+}
+
+fn stored_zoom(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> Option<String> {
+    app.read_with(cx, |app, _| {
+        app.store.lock().unwrap().setting("zoom").unwrap()
+    })
+}
+
+#[gpui::test]
+fn secondary_comma_and_the_sidebar_entry_open_settings(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    cx.simulate_keystrokes("secondary-,");
+    assert_eq!(current(&app, cx), View::Settings);
+    cx.simulate_keystrokes("secondary-[");
+    assert_eq!(current(&app, cx), INBOX_VIEW, "back leaves Settings");
+    click(cx, "settings");
+    assert_eq!(current(&app, cx), View::Settings);
+    bounds(cx, "zoom-value");
+}
+
+#[gpui::test]
+fn settings_has_no_add_task_row(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    cx.simulate_keystrokes("secondary-, secondary-n");
+    cx.simulate_input("milk");
+    assert!(!adding(&app, cx), "the add input stays closed");
+    assert_eq!(all(&app, cx), Vec::<Task>::new());
+}
+
+#[gpui::test]
+fn zoom_keys_step_the_zoom_and_save_it(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    assert_eq!(zoom(&app, cx), 100);
+    assert_eq!(stored_zoom(&app, cx), None);
+    cx.simulate_keystrokes("secondary-= secondary-=");
+    assert_eq!(zoom(&app, cx), 125);
+    assert_eq!(stored_zoom(&app, cx).as_deref(), Some("125"));
+    cx.simulate_keystrokes("secondary-- secondary-- secondary--");
+    assert_eq!(zoom(&app, cx), 90);
+    cx.simulate_keystrokes("secondary-0");
+    assert_eq!(zoom(&app, cx), 100);
+    assert_eq!(stored_zoom(&app, cx).as_deref(), Some("100"));
+}
+
+#[gpui::test]
+fn the_saved_zoom_applies_at_launch(cx: &mut TestAppContext) {
+    let store = Store::open_in_memory().unwrap();
+    store.set_setting("zoom", "150").unwrap();
+    let (app, cx) = start_with(cx, store);
+    assert_eq!(zoom(&app, cx), 150);
+    cx.run_until_parked();
+    let rem_size = cx.update(|window, _| window.rem_size());
+    assert_eq!(rem_size, px(24.));
+}
+
+#[gpui::test]
+fn zooming_scales_the_layout(cx: &mut TestAppContext) {
+    let (_, cx) = launch(cx);
+    cx.run_until_parked();
+    let button = bounds(cx, "toggle-sidebar").size;
+    let row = bounds(cx, "add-task").size.height;
+    cx.simulate_keystrokes("secondary-= secondary-= secondary-=");
+    cx.run_until_parked();
+    assert_eq!(
+        bounds(cx, "toggle-sidebar").size,
+        gpui::size(button.width * 1.5, button.height * 1.5)
+    );
+    let zoomed_row = bounds(cx, "add-task").size.height;
+    assert!(
+        (zoomed_row - row * 1.5).abs() < px(1.),
+        "the Add task row went from {row:?} to {zoomed_row:?}"
+    );
+}
+
+#[gpui::test]
+fn the_settings_buttons_change_the_zoom(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    cx.simulate_keystrokes("secondary-,");
+    cx.run_until_parked();
+    click(cx, "zoom-in");
+    assert_eq!(zoom(&app, cx), 110);
+    cx.run_until_parked();
+    click(cx, "zoom-out");
+    cx.run_until_parked();
+    click(cx, "zoom-out");
+    assert_eq!(zoom(&app, cx), 90);
+    cx.run_until_parked();
+    click(cx, "zoom-reset");
+    assert_eq!(zoom(&app, cx), 100);
+}
+
+#[gpui::test]
+fn settings_has_no_display_menu(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    click_drawn(cx, "display");
+    cx.simulate_keystrokes("secondary-,");
+    assert_eq!(current(&app, cx), View::Settings);
+    assert!(!display_open(&app, cx), "opening Settings closes the menu");
+    cx.dispatch_action(crate::ToggleDisplay);
+    assert!(!display_open(&app, cx), "Settings has no menu to open");
 }
 
 fn drawn(cx: &mut VisualTestContext, name: &'static str) -> bool {
@@ -1379,7 +1623,6 @@ fn delete_completed_tombstones_only_the_done_tasks_in_view(cx: &mut TestAppConte
     add_task(cx, "elsewhere");
     cx.simulate_keystrokes("j space secondary-2");
     seed(&app, cx, &["a", "b", "c"]);
-    // "a" moves to the bottom when done, and the selection follows it.
     cx.simulate_keystrokes("j space k space");
     assert!(task(&app, cx, "a").done && task(&app, cx, "c").done);
 
@@ -1410,5 +1653,30 @@ fn a_list_deleted_by_a_sync_drops_the_delete_question(cx: &mut TestAppContext) {
     let mut gone = list(&app, cx, "Home");
     gone.deleted = true;
     app.update(cx, |app, cx| app.save_all(Vec::new(), vec![gone], cx));
+    assert_eq!(menu(&app, cx), Some(crate::Menu::Items));
+}
+
+#[gpui::test]
+fn delete_completed_also_deletes_done_tasks_the_display_hides(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["a", "b"]);
+    cx.simulate_keystrokes("j space");
+    click_drawn(cx, "display");
+    click_drawn(cx, "display-completed");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(titles(&app, cx), ["b"]);
+
+    menu_click(cx, "menu-delete-completed");
+    assert!(task(&app, cx, "a").deleted);
+    assert!(!task(&app, cx, "b").deleted);
+}
+
+#[gpui::test]
+fn opening_the_view_menu_closes_the_display_menu(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    click_drawn(cx, "display");
+    assert!(display_open(&app, cx));
+    cx.dispatch_action(crate::OpenMenu);
+    assert!(!display_open(&app, cx));
     assert_eq!(menu(&app, cx), Some(crate::Menu::Items));
 }

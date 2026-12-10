@@ -1,5 +1,3 @@
-// Usage: swift render-icon.swift <in.svg> <out.png> <size>
-// Draws the artwork inset on a transparent canvas, the way macOS app icons are laid out.
 import AppKit
 
 let args = CommandLine.arguments

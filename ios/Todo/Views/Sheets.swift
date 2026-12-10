@@ -51,7 +51,6 @@ struct EditTaskSheet: View {
             }
         }
         .presentationDetents([.large])
-        // Swiping down would drop the edits, so only Cancel or Save close a changed draft.
         .interactiveDismissDisabled(hasChanges)
     }
 
@@ -85,7 +84,6 @@ struct DueSheet: View {
             .navigationTitle("Due")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                // Every pick applies at once, so there is nothing to cancel.
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
@@ -120,7 +118,6 @@ struct EditListSheet: View {
                     TextField("Name", text: $name).accessibilityIdentifier("listName")
                     TextField("Emoji", text: $emoji)
                         .accessibilityIdentifier("listEmoji")
-                        // One Character, so a flag or a family still fits.
                         .onChange(of: emoji) { _, new in
                             let one = normalizedEmoji(new) ?? ""
                             if one != new { emoji = one }

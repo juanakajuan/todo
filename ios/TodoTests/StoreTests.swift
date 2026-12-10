@@ -115,7 +115,6 @@ func makeStore(now: @escaping () -> Date = Date.init) throws -> TodoStore {
         let snapshot = try store.snapshot()
         #expect(snapshot.tasks.count == 3 && snapshot.lists.map(\.name) == ["Remote"])
 
-        // Merging the same snapshot again changes nothing.
         try store.merge(Snapshot(tasks: [newerRemote, staleRemote, fresh], lists: [list]))
         #expect(try store.snapshot().tasks.count == 3)
     }
@@ -188,7 +187,6 @@ func makeStore(now: @escaping () -> Date = Date.init) throws -> TodoStore {
         #expect(label(day(2026, 12, 8), 13) == DueLabel(text: "Tue 1 PM", urgency: .later))
         #expect(label(day(2026, 12, 18), 0) == DueLabel(text: "Dec 18 12 AM", urgency: .later))
         #expect(label(day(2026, 12, 3), 13) == DueLabel(text: "Overdue · Dec 3 1 PM", urgency: .overdue))
-        // Overdue once the time passes, not at midnight.
         let at = { (h: Int, m: Int) in calendar.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: h, minute: m))! }
         #expect(label(day(2026, 12, 5), 13, now: at(13, 0)).urgency == .today)
         #expect(label(day(2026, 12, 5), 13, now: at(13, 1)) == DueLabel(text: "Overdue · 1 PM", urgency: .overdue))
@@ -217,7 +215,6 @@ func makeStore(now: @escaping () -> Date = Date.init) throws -> TodoStore {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         let en = Locale(identifier: "en_US")
-        // A Saturday, late enough that a date-only task due today is still not overdue.
         let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 23, minute: 59))!
         func label(_ due: CalendarDay) -> DueLabel {
             dueLabel(for: Due(day: due), now: now, calendar: calendar, locale: en)

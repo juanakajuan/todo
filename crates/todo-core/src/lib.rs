@@ -43,6 +43,10 @@ pub struct Task {
     pub done: bool,
     #[serde(default)]
     pub repeat: Option<Repeat>,
+    /// When the task was made, for the "date added" sort. Rows from before this field
+    /// have none, and sort as the oldest.
+    #[serde(default)]
+    pub created_at: Option<DateTime<Utc>>,
     /// Last-write-wins sync compares this; deletions are tombstones so they sync too.
     pub updated_at: DateTime<Utc>,
     pub deleted: bool,
@@ -50,6 +54,7 @@ pub struct Task {
 
 impl Task {
     pub fn new(list_id: ListId, title: impl Into<String>) -> Self {
+        let now = Utc::now();
         Self {
             id: TaskId(Uuid::new_v4()),
             list_id,
@@ -60,7 +65,8 @@ impl Task {
             priority: Priority::None,
             done: false,
             repeat: None,
-            updated_at: Utc::now(),
+            created_at: Some(now),
+            updated_at: now,
             deleted: false,
         }
     }
@@ -125,6 +131,7 @@ impl Task {
             self.list_id,
             self.due_time,
             self.repeat.map(|r| r.to_string()),
+            self.created_at,
         )
     }
 }
@@ -469,6 +476,17 @@ mod tests {
         let t = Task::new(ListId(Uuid::new_v4()), "milk");
         let back: Task = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
         assert_eq!(t, back);
+    }
+
+    #[test]
+    fn created_at_defaults_to_none_and_breaks_merge_ties() {
+        let t = Task::new(INBOX, "milk");
+        assert_eq!(t.created_at, Some(t.updated_at));
+        let mut json = serde_json::to_value(&t).unwrap();
+        json.as_object_mut().unwrap().remove("created_at");
+        let old: Task = serde_json::from_value(json).unwrap();
+        assert_eq!(old.created_at, None);
+        assert_eq!(old.clone().merge(t.clone()), t.clone().merge(old));
     }
 
     #[test]

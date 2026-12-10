@@ -123,7 +123,7 @@ final class ContextMenuTests: XCTestCase {
     @MainActor
     private func shot(_ name: String) {
         guard let dir = ProcessInfo.processInfo.environment["SHOT_DIR"] else { return }
-        sleep(1)  // let the menu finish animating in
+        sleep(1)
         let png = XCUIScreen.main.screenshot().pngRepresentation
         try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
     }

@@ -35,8 +35,6 @@ struct DueProvider: TimelineProvider {
         let now = Date.now
         let midnight = Calendar.current.nextDate(
             after: now, matching: DateComponents(hour: 0, minute: 0), matchingPolicy: .nextTime)!
-        // The midnight entry re-evaluates "today" even if the system reloads late; one entry a
-        // minute after each timed task's time turns it overdue.
         let turns = Self.timedDues(at: now).compactMap { $0.date()?.addingTimeInterval(60) }
             .filter { $0 > now && $0 < midnight }
         let dates = [now] + Set(turns).sorted() + [midnight]

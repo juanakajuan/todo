@@ -52,7 +52,7 @@ final class EndToEndTests: XCTestCase {
             thenDragTo: cell.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5)),
             withVelocity: .slow, thenHoldForDuration: 1)
         shot("3-swipe-trailing")
-        sleep(3)  // let the 1s debounce push the new tasks
+        sleep(3)
     }
 
     @MainActor

@@ -60,6 +60,7 @@ extension WireTask {
             { Order.compare(listID, other.listID) },
             { Order.compare(dueTime, other.dueTime) },
             { Order.compare(recurrence?.text, other.recurrence?.text) },
+            { Order.compare(createdAt, other.createdAt) },
         ])
     }
 
