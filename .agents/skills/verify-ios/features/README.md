@@ -1,6 +1,6 @@
 # Todo iOS verification map
 
-This directory is the maintained source for verifying the user-facing behavior of the todo iOS app. Read this index before you drive the app, then use the matching feature file as the recipe. Every command below uses `V=ios/.claude/skills/verify/scripts/verify-ios.sh` (see `../SKILL.md`).
+This directory is the maintained source for verifying the user-facing behavior of the todo iOS app. Read this index before you drive the app, then use the matching feature file as the recipe. Every command below uses `V=.agents/skills/verify-ios/scripts/verify-ios.sh` (see `../SKILL.md`).
 
 ## Baseline preconditions
 

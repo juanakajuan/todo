@@ -1,6 +1,6 @@
 import XCTest
 
-/// The engine behind `ios/.claude/skills/verify`: a long-running UI test that launches the app and
+/// The engine behind `.agents/skills/verify-ios`: a long-running UI test that launches the app and
 /// then executes commands that `verify-ios.sh` drops into `TEST_RUNNER_DRIVE_DIR`, one at a time.
 /// Each command is real XCUITest input (taps, typing, swipes), so it goes through the same
 /// accessibility and event path a user's finger does. Skipped unless the drive dir is set, so a

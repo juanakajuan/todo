@@ -1,6 +1,6 @@
 # Todo desktop verification map
 
-This directory is the maintained source for verifying the user-facing behavior of the todo desktop app. Read this index before you drive the app, then use the matching feature file as the recipe. Every command below uses `V=.claude/skills/verify/scripts/verify.sh` (see `../SKILL.md`).
+This directory is the maintained source for verifying the user-facing behavior of the todo desktop app. Read this index before you drive the app, then use the matching feature file as the recipe. Every command below uses `V=.agents/skills/verify/scripts/verify.sh` (see `../SKILL.md`).
 
 ## Baseline preconditions
 

@@ -1,17 +1,17 @@
 ---
-name: verify
+name: verify-ios
 description: Drive the real todo iOS app (SwiftUI + SwiftData) the way a user does, in a private throwaway simulator with real XCUITest taps and typing, screenshots, the SwiftData store, notification banners and a scratch sync server as evidence. Use to prove an iOS change works (tasks, lists, due dates, reminders, sync, widget) before calling it done, or when asked to run, check, or screenshot the iOS app.
 ---
 
-# verify (iOS): drive the todo iOS app
+# verify-ios: drive the todo iOS app
 
 Everything goes through one helper (below: `V`). Run it from anywhere in the repo, on the Mac.
 
 ```bash
-V=ios/.claude/skills/verify/scripts/verify-ios.sh
+V=.agents/skills/verify-ios/scripts/verify-ios.sh
 ```
 
-The desktop app has its own skill at `.claude/skills/verify/` (Linux only).
+The desktop app has its own skill at `.agents/skills/verify/` (Linux only).
 
 ## How it works
 
