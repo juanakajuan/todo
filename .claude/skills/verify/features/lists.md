@@ -7,7 +7,7 @@ The sidebar shows Today and Inbox first, then the user's lists by name. A user c
 - `list-create` adds a list from the "New list" input at the bottom of the sidebar. Blank names are ignored.
 - `list-switch` makes a sidebar entry current. The heading changes, new tasks go there, and only its tasks show.
 - `list-rename` edits the current list's name in place. Inbox cannot be renamed.
-- `list-delete` deletes the current list and all its tasks, and returns to Inbox. Inbox cannot be deleted.
+- `list-delete` asks first, then deletes the current list and all its tasks, and returns to Inbox. Inbox cannot be deleted. The toolbar's `…` menu offers the same, plus "Sync now" and "Delete completed tasks".
 
 ## How to get to it (user POV)
 
@@ -28,7 +28,7 @@ Preconditions:
 - **Rename.** On Home, run `$V key ctrl+r`, `$V key ctrl+a`, `$V type "House"`, `$V key enter`. The sidebar, the heading, and the `lists` row all read `House`.
 - **Rename with a double-click.** Run `$V click 200 188 2`. `$V shot` shows a caret in the sidebar entry. `$V key esc` cancels.
 - **Inbox is fixed.** Run `$V key ctrl+2`, `$V key ctrl+r`, and `$V key ctrl+shift+backspace`. Nothing changes, and `$V sql "select count(*) from lists"` does not change.
-- **Delete.** Run `$V key ctrl+3` and `$V key ctrl+shift+backspace`. The app shows Inbox. The list row and each of its tasks have `deleted` = 1.
+- **Delete.** Run `$V key ctrl+3` and `$V key ctrl+shift+backspace`. The `…` menu asks "Delete “…”?". Run `$V key enter`. The app shows Inbox. The list row and each of its tasks have `deleted` = 1.
 
 ## Gotchas
 

@@ -71,6 +71,8 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 
 **Toolbar**
 - A bar across the top of the window: the sidebar toggle (`secondary-\`), then back (`secondary-[`) and forward (`secondary-]`). A button with nothing to go to is dim and does nothing.
+- The `…` button at the far right opens the view menu (`Mode::Menu`, drawn by `render_menu` over a backdrop). For a stored list it has "Rename, icon and colour" (the rename input) and "Delete list…". Every view has "Sync now" (`Hub::sync_now`, dim when local-only) and "Delete completed tasks" (tombstones the done tasks in view, dim with none). Each item shows its key, read from the keymap. A click outside or Escape closes it.
+- Delete list asks first, from the menu and from `secondary-shift-backspace`: the menu shows `Menu::ConfirmDelete`. Enter or Delete confirms; Escape, Cancel or a click outside keeps the list.
 - The hidden state is the store setting `sidebar_hidden`, so it survives a relaunch and stays on this device.
 - `TodoApp::history` (`history.rs`) records the views shown, per window and unsynced. `switch_to` records a visit; back and forward use `show`, which does not. `refresh` drops lists that no longer exist from the history.
 
@@ -109,7 +111,7 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - Keys are GPUI actions. `Browsing` bindings fire only in browsing mode.
 - `n` edits the first line of the selected task's notes in place (`Mode::EditingNotes`). Enter or blur saves it, Escape cancels, and later lines of the notes stay.
 - A row shows that first line under the title, muted and on one line. `notes.rs` finds the links: `[text](url)` and bare `http(s)` URLs. A click on a link calls `cx.open_url`.
-- `secondary-1` to `9` select the Nth sidebar entry (1 is Today, 2 is Inbox). `secondary-shift-n` focuses the new-list input. `secondary-r` (or a double-click) renames the current list. `secondary-shift-backspace` deletes the list and its tasks.
+- `secondary-1` to `9` select the Nth sidebar entry (1 is Today, 2 is Inbox). `secondary-shift-n` focuses the new-list input. `secondary-r` (or a double-click) renames the current list. `secondary-shift-backspace` asks, then deletes the list and its tasks.
 
 **Tests**
 - `src/tests.rs` drives the real app with simulated keystrokes.
@@ -137,6 +139,7 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - `Models/` has the SwiftData `TaskItem` and `TaskList`, the display rules, and `TodoStore`. In `TodoStore`, every local edit stamps `updated_at`, deletes are tombstones, and `merge` applies a server snapshot.
 - A list has an optional emoji and a `ListColor`, as `WireList.emoji` and `WireList.color`. Older rows lack both and decode to nil. `WireList.tiebreak` compares name, emoji, then the colour's wire name, like `todo-core`. `TaskList` stores the colour as `colorName` and exposes `color`.
 - The emoji shows before the list name (`TaskList.title`) in the Lists row, the list's title and the task row's list label. The row icon takes `Theme.list(color)`. Edit List (`EditListSheet`, from the list's Edit action) holds a draft like Edit Task: name, one emoji Character and a colour picker. New List is still an alert, with a name only.
+- Each task list's navigation bar has a `…` menu (`viewMenu`). For a stored list it has Edit List (`EditListSheet`) and Delete List, which asks with the same dialog as the Lists screen (`confirmsListDelete`). Every view has Sync Now (disabled when local-only) and Delete Completed Tasks (`TodoStore.delete([TaskItem])`, one save; disabled with none done). It hides while the Add task field is open, where Done takes its place.
 - `TaskItem.setDone` follows `Task::complete`: a repeating task moves to its next occurrence instead of being checked off. The Due and Edit sheets have a Repeat menu (Never, Daily, Weekly, Monthly on the due day, plus any repeat set on the desktop). A repeating row shows a `repeat` symbol in `Theme.success`.
 - Today is a `ListRef` case, like `.inbox`, and the launch screen: `RootView` starts its `NavigationStack` path at `[.today]`, so Back reaches Lists. It shows `dueNow` (the widget's rule), adds tasks to Inbox due today, and recomputes the day on scene activation and `.NSCalendarDayChanged`.
 - `TodoStore.didChange` runs after any save that changed something, whether a local edit or a sync merge. It reloads the widget timelines and replans reminders.

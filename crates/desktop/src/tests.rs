@@ -1401,3 +1401,14 @@ fn delete_completed_tombstones_only_the_done_tasks_in_view(cx: &mut TestAppConte
         "dim with nothing done"
     );
 }
+
+#[gpui::test]
+fn a_list_deleted_by_a_sync_drops_the_delete_question(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    create_list(&app, cx, "Home");
+    cx.simulate_keystrokes("secondary-shift-backspace");
+    let mut gone = list(&app, cx, "Home");
+    gone.deleted = true;
+    app.update(cx, |app, cx| app.save_all(Vec::new(), vec![gone], cx));
+    assert_eq!(menu(&app, cx), Some(crate::Menu::Items));
+}

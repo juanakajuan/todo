@@ -335,6 +335,12 @@ impl TodoApp {
             self.current = View::List(INBOX);
             self.selected = None;
         }
+        // A sync can delete the list the menu asks about. The question goes with it.
+        if let Mode::Menu(Menu::ConfirmDelete(id)) = self.mode
+            && !self.lists.iter().any(|l| l.id == id)
+        {
+            self.mode = Mode::Menu(Menu::Items);
+        }
         let lists = &self.lists;
         self.history.retain(self.current, |view| match view {
             View::Today => true,
