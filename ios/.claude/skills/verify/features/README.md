@@ -30,6 +30,7 @@ Each feature file starts with an H1 title and one paragraph that describes the u
 
 - [Tasks](./tasks.md): add with quick add, complete, edit and delete a task.
 - [Lists](./lists.md): create, open, rename and delete lists.
+- [Display menu](./display.md): sort, group and show completed, per screen and per device.
 - [Due dates](./due-dates.md): set, change and clear a due date from the Due sheet or the edit sheet, and the labels.
 - [Reminders](./reminders.md): the permission prompt and a notification for each due task.
 - [Sync](./sync.md): push local edits to the server, and pull edits from other devices.

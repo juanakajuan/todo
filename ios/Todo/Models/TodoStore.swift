@@ -87,10 +87,11 @@ final class TodoStore {
     func addTask(title: String, in listID: UUID, due: CalendarDay? = nil) -> TaskItem? {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return nil }
+        let at = stamp
         let task = TaskItem(
             wire: WireTask(
                 id: WireID(), listID: WireID(listID), title: title, notes: "", due: due,
-                priority: .none, done: false, updatedAt: stamp, deleted: false))
+                priority: .none, done: false, updatedAt: at, deleted: false, createdAt: at))
         context.insert(task)
         commit()
         return task

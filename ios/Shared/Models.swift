@@ -16,6 +16,8 @@ final class TaskItem {
     var done: Bool
     var updatedAtNanos: Int64
     var deleted: Bool
+    /// Nil for tasks made before the field existed. Read it through `createdAt`.
+    var createdAtNanos: Int64?
 
     init(wire: WireTask) {
         id = wire.id.uuid
@@ -29,6 +31,7 @@ final class TaskItem {
         done = wire.done
         updatedAtNanos = wire.updatedAt.nanosSinceEpoch
         deleted = wire.deleted
+        createdAtNanos = wire.createdAt?.nanosSinceEpoch
     }
 
     var due: CalendarDay? {
@@ -64,11 +67,16 @@ final class TaskItem {
         set { updatedAtNanos = newValue.nanosSinceEpoch }
     }
 
+    var createdAt: Timestamp? {
+        get { createdAtNanos.map(Timestamp.init(nanosSinceEpoch:)) }
+        set { createdAtNanos = newValue?.nanosSinceEpoch }
+    }
+
     var wire: WireTask {
         WireTask(
             id: WireID(id), listID: WireID(listID), title: title, notes: notes, due: due,
             dueTime: dueTime, priority: priority, done: done, updatedAt: updatedAt, deleted: deleted,
-            recurrence: recurrence)
+            recurrence: recurrence, createdAt: createdAt)
     }
 
     /// The one way a task becomes done or undone: the app's `TodoStore` and the widget's intent
@@ -106,6 +114,7 @@ final class TaskItem {
         done = wire.done
         updatedAt = wire.updatedAt
         deleted = wire.deleted
+        createdAt = wire.createdAt
     }
 }
 

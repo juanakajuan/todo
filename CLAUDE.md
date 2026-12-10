@@ -33,6 +33,7 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - `INBOX` is a built-in virtual list. It is never stored as a `List`, never renamed and never deleted.
 - A task's due is two wire fields: `due` (a date) and `due_time` (an optional `NaiveTime`, `#[serde(default)]` so older rows parse). Read and write them together through `Task::due_at` and `Task::set_due`, which use `Due`. `Due` sorts by date, then timed before untimed, then time.
 - `repeat` is an optional `Repeat` (`#[serde(default)]`): every N days, weekly on a set of weekdays, or monthly on a day (shorter months use their last day). On the wire it is one canonical string (`days:2`, `weekly:mon,thu`, `monthly:31`), and the merge tiebreak compares that string last. It needs a due date: `set_due(None)` clears it. `Task::schedule` and `Task::set_schedule` read and write due and repeat together.
+- `created_at` is an optional timestamp (`#[serde(default)]`), set by `Task::new`, for the "date added" sort. Older rows have none and sort as the oldest. The merge tiebreak compares it last.
 - `Task::complete` checks a task off. A repeating task stays undone and its due date moves to the next occurrence after both today and the old date, keeping its time. So an overdue chore counts from today, and one checked off early still moves forward. The notification ledger keys on (task id, due), so each occurrence re-arms.
 
 ### `crates/todo-store`
@@ -73,6 +74,14 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - A bar across the top of the window: the sidebar toggle (`secondary-\`), then back (`secondary-[`) and forward (`secondary-]`). A button with nothing to go to is dim and does nothing.
 - The hidden state is the store setting `sidebar_hidden`, so it survives a relaunch and stays on this device.
 - `TodoApp::history` (`history.rs`) records the views shown, per window and unsynced. `switch_to` records a visit; back and forward use `show`, which does not. `refresh` drops lists that no longer exist from the history.
+- At the right end, the Display button (`ToggleDisplay`) opens the Display menu: Sort by, Group by and Show completed for the current view. A pick applies at once and the menu stays open. A backdrop click or `escape` (`CloseDisplay`) closes it.
+
+**Display** (`display.rs`)
+- `Display { sort, group, show_completed }` is per view and per device: the store setting `display:today` or `display:<list id>`, as `sort=due;group=none;completed=1`. A bad field keeps the view's default. It never syncs.
+- Sorts: Smart (the default and the old order: done, undated last, due, title), Due date, Title (case ignored), Date added. Each ends on the task id.
+- Groups: Today offers None or List (Inbox, then sidebar order); a list offers None or Due date (Overdue, Today, Tomorrow, Later, No date, Completed).
+- Show completed is on by default in a list and off in Today. In Today it adds done tasks due up to today and last changed today.
+- `display::arrange` is pure and returns `Section`s. `TodoApp` flattens them into `tasks`, and `headings` holds each group's first index. A heading is drawn inside its first row's child, so `scroll_to_item` indexes stay one per task.
 
 **Lists and Today**
 - The sidebar shows Today, Inbox, then the live lists by name. `TodoApp::current` is a `View` (`Today` or `List(ListId)`) and decides where new tasks go.
@@ -89,7 +98,7 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - `due.rs` parses `today`, `tmr`, weekdays, `+3`, `2w`, `12/24` and `2026-12-24`, each with an optional time after it (`1pm`, `9:30 am`, `13:00`). A time alone means today. An empty entry clears the date. An invalid entry stays open, with the error shown in `danger`.
 - A leading `every` rule repeats the task: `every day`, `every 2 days`, `every mon,thu`, `every week`, `every month` or `every 15th`. A date after the rule sets the first occurrence; without one it is the first match from today, and `week` and `month` repeat on that day. The input opens with the repeat written out (`every 2 days 2026-12-08`), so Enter keeps it. A repeating row shows a repeat icon in `success`. `space` calls `Task::complete`.
 - Each row shows a label at the right: overdue in `danger`, today in the accent, later dates muted. A timed task shows `1 PM` today and `Tue 1 PM` later, and is overdue once its time passes. The hub emits `HubEvent::Tick` every 60s, so the view redraws when that happens.
-- Tasks sort by (done, undated last, due, title), with `Due`'s order inside a day. `TodoApp::now` is the injectable clock.
+- By default tasks sort by (done, undated last, due, title), with `Due`'s order inside a day. The Display menu changes this per view. `TodoApp::now` is the injectable clock.
 
 **Notifications** (`notify.rs`, using `notify-rust`)
 - A live, undone, date-only task due today or earlier is announced once local time reaches 09:00 (`NOTIFY_HOUR`). A timed task is announced at its time. The app checks at startup and every 60s.
@@ -141,6 +150,8 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - Today is a `ListRef` case, like `.inbox`, and the launch screen: `RootView` starts its `NavigationStack` path at `[.today]`, so Back reaches Lists. It shows `dueNow` (the widget's rule), adds tasks to Inbox due today, and recomputes the day on scene activation and `.NSCalendarDayChanged`.
 - `TodoStore.didChange` runs after any save that changed something, whether a local edit or a sync merge. It reloads the widget timelines and replans reminders.
 - A task row shows the first line of `notes` under the title, muted, one line (`NotesPreview` in `Shared/`). `[text](url)` and bare `http(s)://` URLs are links in `Theme.accent` that open in Safari; no other Markdown is rendered. A tap on a link doesn't open the Edit sheet.
+- The nav bar's Display menu (`id:display`, `DisplayOptions` and `arrange` in `Models/Display.swift`) mirrors the desktop's: Sort By and Group By submenus and a Show Completed toggle, with the same defaults and stored text. Each screen keeps its options in UserDefaults (`@AppStorage`, key `display:today` or `display:<list id>`). They never sync. Grouped, each group is a `Section` with a title, and the Add task row gets its own section.
+- `WireTask.createdAt` (`created_at`) and `TaskItem.createdAt` back the Date Added sort. `TodoStore.addTask` sets it.
 - Each task list ends in an "Add task" row (`addTask`). A tap turns it into the `quickAdd` field in place. Return adds the task and keeps the field and keyboard up; the nav-bar Done (`doneAdding`), or anything else that takes focus, closes it.
 - Sheets close one of two ways. Edit Task holds a draft: Cancel and Save, and `interactiveDismissDisabled` blocks a swipe-down while the draft has changes. Due and Settings apply at once: a Due day pick applies and closes, the time applies and stays open (Done closes), and Settings saves the URL whenever the sheet closes, by Done or by swipe-down.
 - The SwiftData store lives in the App Group (`Storage.appContainer`). If the group is unavailable, it falls back to SwiftData's default location.
