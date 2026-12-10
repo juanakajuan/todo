@@ -292,6 +292,60 @@ impl PartialOrd for Due {
     }
 }
 
+/// A list's colour, from a fixed palette. The hex values live in each client's theme
+/// (`crates/desktop/src/theme.rs`, `ios/Shared/Theme.swift`); the wire carries only the name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ListColor {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Teal,
+    Blue,
+    Purple,
+    Pink,
+    Grey,
+}
+
+impl ListColor {
+    /// The palette in picker order.
+    pub const ALL: [ListColor; 9] = [
+        ListColor::Red,
+        ListColor::Orange,
+        ListColor::Yellow,
+        ListColor::Green,
+        ListColor::Teal,
+        ListColor::Blue,
+        ListColor::Purple,
+        ListColor::Pink,
+        ListColor::Grey,
+    ];
+
+    /// The wire name, which the merge tiebreak compares so Swift can match it.
+    pub fn name(self) -> &'static str {
+        match self {
+            ListColor::Red => "red",
+            ListColor::Orange => "orange",
+            ListColor::Yellow => "yellow",
+            ListColor::Green => "green",
+            ListColor::Teal => "teal",
+            ListColor::Blue => "blue",
+            ListColor::Purple => "purple",
+            ListColor::Pink => "pink",
+            ListColor::Grey => "grey",
+        }
+    }
+}
+
+impl FromStr for ListColor {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, ()> {
+        ListColor::ALL.into_iter().find(|c| c.name() == s).ok_or(())
+    }
+}
+
 /// A named list. `INBOX` is not a `List`; see its docs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct List {
@@ -299,6 +353,12 @@ pub struct List {
     pub name: String,
     pub updated_at: DateTime<Utc>,
     pub deleted: bool,
+    /// Shown before the name.
+    #[serde(default)]
+    pub emoji: Option<String>,
+    /// Tints the list's `#` marker.
+    #[serde(default)]
+    pub color: Option<ListColor>,
 }
 
 impl List {
@@ -308,6 +368,8 @@ impl List {
             name: name.into(),
             updated_at: Utc::now(),
             deleted: false,
+            emoji: None,
+            color: None,
         }
     }
 
@@ -321,7 +383,13 @@ impl List {
     }
 
     fn tiebreak_key(&self) -> impl Ord + '_ {
-        (self.updated_at, self.deleted, &self.name)
+        (
+            self.updated_at,
+            self.deleted,
+            &self.name,
+            self.emoji.as_deref(),
+            self.color.map(ListColor::name),
+        )
     }
 }
 
@@ -355,6 +423,45 @@ mod tests {
         b.done = true;
         assert_eq!(a.updated_at, b.updated_at);
         assert_eq!(a.clone().merge(b.clone()), b.merge(a));
+    }
+
+    #[test]
+    fn list_merge_is_commutative_when_only_emoji_or_colour_differs() {
+        let a = List::new("Chores");
+        let mut b = a.clone();
+        b.emoji = Some("🧺".into());
+        assert_eq!(a.clone().merge(b.clone()), b.clone().merge(a.clone()));
+        let mut c = a.clone();
+        c.color = Some(ListColor::Blue);
+        let mut d = a.clone();
+        d.color = Some(ListColor::Orange);
+        assert_eq!(c.clone().merge(d.clone()), d.merge(c));
+    }
+
+    #[test]
+    fn list_emoji_and_colour_default_to_none_and_round_trip() {
+        let mut json = serde_json::to_value(List::new("Chores")).unwrap();
+        let obj = json.as_object_mut().unwrap();
+        obj.remove("emoji");
+        obj.remove("color");
+        let old: List = serde_json::from_value(json).unwrap();
+        assert_eq!((old.emoji, old.color), (None, None));
+
+        let mut list = List::new("Habits");
+        list.emoji = Some("🔁".into());
+        list.color = Some(ListColor::Orange);
+        let json = serde_json::to_value(&list).unwrap();
+        assert_eq!(json["color"], "orange");
+        assert_eq!(serde_json::from_value::<List>(json).unwrap(), list);
+    }
+
+    #[test]
+    fn list_colour_names_parse_back() {
+        for c in ListColor::ALL {
+            assert_eq!(c.name().parse(), Ok(c));
+            assert_eq!(serde_json::to_value(c).unwrap(), c.name());
+        }
+        assert!("navy".parse::<ListColor>().is_err());
     }
 
     #[test]

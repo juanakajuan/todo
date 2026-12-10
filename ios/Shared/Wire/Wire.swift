@@ -261,6 +261,12 @@ struct WireTask: Equatable, Codable, Sendable {
     }
 }
 
+/// `todo_core::ListColor`: a fixed palette, carried on the wire by name. `Theme.list(_:)` holds
+/// the hex values.
+enum ListColor: String, CaseIterable, Codable, Sendable {
+    case red, orange, yellow, green, teal, blue, purple, pink, grey
+}
+
 struct WireList: Equatable, Codable, Sendable {
     var id: WireID
     var name: String
