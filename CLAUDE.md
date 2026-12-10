@@ -130,6 +130,10 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - `src/tests.rs` drives the real app with simulated keystrokes.
 - `.claude/skills/verify/` drives the real app in a headless KWin session.
 
+### `crates/lint`
+
+- The binary behind `cargo lint`. `comments.rs` is a small lexer for Rust and Swift. It knows strings, raw strings, Swift interpolation, char literals and nested block comments, so a `//` in a string is not a comment.
+
 ### `ios`
 
 **Project**
@@ -191,7 +195,8 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 
 - Build and test: `cargo build`, `cargo test`, `cargo run -p desktop`, `cargo run -p server`.
 - Before each commit, run `cargo fmt --all` and `cargo lint`.
-  - `cargo lint` is an alias in `.cargo/config.toml`: clippy on all targets, with warnings as errors.
+  - `cargo lint` is an alias in `.cargo/config.toml` that runs `crates/lint`. It runs clippy on all targets, with warnings as errors, then the comment check.
+  - The comment check reads every tracked `.rs` and `.swift` file outside `vendor/`. It allows doc comments (`///`, `//!`, `/** */`). It refuses any other comment that has no `http(s)` link. Adjacent `//` lines count as one comment. Do not write a comment to explain our own code: change a name, a type or a test. Keep a comment only for a constraint that we cannot change, such as GPUI or Apple behavior, and put a link to the proof in it.
   - The lints are set once in the root `Cargo.toml` under `[workspace.lints]`: clippy pedantic, a few allows that each give a reason, and `unsafe_code = "forbid"`.
 - `vendor/xattr` is patched in to fix a libc problem on Linux. Leave it alone.
 - On macOS, GPUI needs the Metal toolchain: `xcodebuild -downloadComponent MetalToolchain`.
