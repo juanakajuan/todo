@@ -740,20 +740,23 @@ fn completing_the_selected_task_follows_it_to_the_bottom(cx: &mut TestAppContext
 fn scrollbar_thumb_tracks_the_scroll_position() {
     use crate::thumb;
     assert_eq!(
-        thumb(px(400.), px(0.), px(0.)),
+        thumb(px(400.), px(0.), px(0.), px(24.)),
         None,
         "no thumb when it fits"
     );
-    assert_eq!(thumb(px(400.), px(400.), px(0.)), Some((px(0.), px(200.))));
     assert_eq!(
-        thumb(px(400.), px(400.), px(-200.)),
+        thumb(px(400.), px(400.), px(0.), px(24.)),
+        Some((px(0.), px(200.)))
+    );
+    assert_eq!(
+        thumb(px(400.), px(400.), px(-200.), px(24.)),
         Some((px(100.), px(200.)))
     );
     assert_eq!(
-        thumb(px(400.), px(400.), px(-400.)),
+        thumb(px(400.), px(400.), px(-400.), px(24.)),
         Some((px(200.), px(200.)))
     );
-    let (_, tiny) = thumb(px(100.), px(100_000.), px(0.)).unwrap();
+    let (_, tiny) = thumb(px(100.), px(100_000.), px(0.), px(24.)).unwrap();
     assert_eq!(tiny, px(24.), "a long list keeps a grabbable thumb");
 }
 
@@ -1274,4 +1277,98 @@ fn escape_cancels_a_notes_edit(cx: &mut TestAppContext) {
     cx.simulate_input("draft");
     cx.simulate_keystrokes("escape");
     assert_eq!(task(&app, cx, "milk").notes, "");
+}
+
+fn zoom(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> u16 {
+    let hub = hub(app, cx);
+    hub.read_with(cx, |hub, _| hub.zoom().percent())
+}
+
+fn stored_zoom(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> Option<String> {
+    app.read_with(cx, |app, _| {
+        app.store.lock().unwrap().setting("zoom").unwrap()
+    })
+}
+
+#[gpui::test]
+fn secondary_comma_and_the_sidebar_entry_open_settings(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    cx.simulate_keystrokes("secondary-,");
+    assert_eq!(current(&app, cx), View::Settings);
+    cx.simulate_keystrokes("secondary-[");
+    assert_eq!(current(&app, cx), INBOX_VIEW, "back leaves Settings");
+    click(cx, "settings");
+    assert_eq!(current(&app, cx), View::Settings);
+    bounds(cx, "zoom-value");
+}
+
+#[gpui::test]
+fn settings_has_no_add_task_row(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    cx.simulate_keystrokes("secondary-, secondary-n");
+    cx.simulate_input("milk");
+    assert!(!adding(&app, cx), "the add input stays closed");
+    assert_eq!(all(&app, cx), Vec::<Task>::new());
+}
+
+#[gpui::test]
+fn zoom_keys_step_the_zoom_and_save_it(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    assert_eq!(zoom(&app, cx), 100);
+    assert_eq!(stored_zoom(&app, cx), None);
+    cx.simulate_keystrokes("secondary-= secondary-=");
+    assert_eq!(zoom(&app, cx), 125);
+    assert_eq!(stored_zoom(&app, cx).as_deref(), Some("125"));
+    cx.simulate_keystrokes("secondary-- secondary-- secondary--");
+    assert_eq!(zoom(&app, cx), 90);
+    cx.simulate_keystrokes("secondary-0");
+    assert_eq!(zoom(&app, cx), 100);
+    assert_eq!(stored_zoom(&app, cx).as_deref(), Some("100"));
+}
+
+#[gpui::test]
+fn the_saved_zoom_applies_at_launch(cx: &mut TestAppContext) {
+    let store = Store::open_in_memory().unwrap();
+    store.set_setting("zoom", "150").unwrap();
+    let (app, cx) = start_with(cx, store);
+    assert_eq!(zoom(&app, cx), 150);
+    cx.run_until_parked();
+    let rem_size = cx.update(|window, _| window.rem_size());
+    assert_eq!(rem_size, px(24.));
+}
+
+#[gpui::test]
+fn zooming_scales_the_layout(cx: &mut TestAppContext) {
+    let (_, cx) = launch(cx);
+    cx.run_until_parked();
+    let button = bounds(cx, "toggle-sidebar").size;
+    let row = bounds(cx, "add-task").size.height;
+    cx.simulate_keystrokes("secondary-= secondary-= secondary-=");
+    cx.run_until_parked();
+    assert_eq!(
+        bounds(cx, "toggle-sidebar").size,
+        gpui::size(button.width * 1.5, button.height * 1.5)
+    );
+    let zoomed_row = bounds(cx, "add-task").size.height;
+    assert!(
+        (zoomed_row - row * 1.5).abs() < px(1.),
+        "the Add task row went from {row:?} to {zoomed_row:?}"
+    );
+}
+
+#[gpui::test]
+fn the_settings_buttons_change_the_zoom(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    cx.simulate_keystrokes("secondary-,");
+    cx.run_until_parked();
+    click(cx, "zoom-in");
+    assert_eq!(zoom(&app, cx), 110);
+    cx.run_until_parked();
+    click(cx, "zoom-out");
+    cx.run_until_parked();
+    click(cx, "zoom-out");
+    assert_eq!(zoom(&app, cx), 90);
+    cx.run_until_parked();
+    click(cx, "zoom-reset");
+    assert_eq!(zoom(&app, cx), 100);
 }

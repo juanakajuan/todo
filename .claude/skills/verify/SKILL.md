@@ -56,11 +56,11 @@ $V windows             # mapped X windows: "id WxH+X+Y"
 On Linux, `secondary` in a binding is `ctrl`. Two contexts matter:
 
 - **Typing mode** (an input has focus): `enter` submits, `esc` cancels or leaves the input.
-- **Browsing mode** (after `esc`): `j`/`k` or `down`/`up` select, `space` toggles done, `enter` edits the title, `d` edits the due date, `backspace`/`delete`/`ctrl+backspace` delete the task, `ctrl+1`..`ctrl+9` select a sidebar entry, `ctrl+r` renames the current list, `ctrl+shift+backspace` deletes it. `ctrl+n` (add task) and `ctrl+shift+n` (new list) work in both modes.
+- **Browsing mode** (after `esc`): `j`/`k` or `down`/`up` select, `space` toggles done, `enter` edits the title, `d` edits the due date, `backspace`/`delete`/`ctrl+backspace` delete the task, `ctrl+1`..`ctrl+9` select a sidebar entry, `ctrl+r` renames the current list, `ctrl+shift+backspace` deletes it. `ctrl+n` (add task), `ctrl+shift+n` (new list), `ctrl+comma` (Settings) and the zoom keys `ctrl+equal`, `ctrl+minus` and `ctrl+0` work in both modes.
 
 Browsing keys do nothing while an input has focus. Send `esc` before them.
 
-Fixed click targets (screen pixels, from the 900x700 nested screen): the add input is at (540, 209). Task row N (0-based) is at y = 261 + 52·N, with its checkbox at x = 326. Sidebar entry N is at (200, 152 + 38·N): Today is N = 0, Inbox N = 1. The new-list input is at (200, 613). These move if the window size or the layout in `render_*` changes: check them against a fresh `shot` first. They were shifted down by hand for the 40px toolbar and not yet remeasured. With the sidebar hidden (`ctrl+backslash`), the task column moves left.
+Fixed click targets (screen pixels, from the 900x700 nested screen): the add input is at (540, 209). Task row N (0-based) is at y = 261 + 52·N, with its checkbox at x = 326. Sidebar entry N is at (200, 152 + 38·N): Today is N = 0, Inbox N = 1. The new-list input is at (200, 613). These move if the window size or the layout in `render_*` changes: check them against a fresh `shot` first. They were shifted down by hand for the 40px toolbar and not yet remeasured. With the sidebar hidden (`ctrl+backslash`), the task column moves left. All of these targets assume 100% zoom; `ctrl+0` resets it.
 
 ### Observe state
 

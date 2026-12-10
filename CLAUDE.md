@@ -74,8 +74,14 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - The hidden state is the store setting `sidebar_hidden`, so it survives a relaunch and stays on this device.
 - `TodoApp::history` (`history.rs`) records the views shown, per window and unsynced. `switch_to` records a visit; back and forward use `show`, which does not. `refresh` drops lists that no longer exist from the history.
 
+**Settings and zoom**
+- `View::Settings` is a view in the main window, like Today: the last sidebar row (under the new-list input) or `secondary-,` opens it. It is not in `sidebar()`, so `secondary-1` to `9` are unchanged, and it has no Add task row.
+- It holds the zoom (`zoom.rs`): one of 80% to 200% in steps, 100% by default. `secondary-=` (or `secondary-+`), `secondary--` and `secondary-0` change it in every mode; the view's `−`, `+` and Reset buttons do the same.
+- `Hub` owns the zoom, so every window shares it. It is the store setting `zoom`, read in `Hub::new`. `Hub::set_zoom` saves it and emits `HubEvent::Zoomed`, and each `TodoApp` redraws.
+- `TodoApp::render` calls `window.set_rem_size(zoom.rem_size())`. Every size in the UI is in rems, written with `zoom::rem(px_at_100)`, so that one value scales it all. Do not add `px(...)` sizes to the UI; only 1px lines and the window size stay in pixels. The scrollbar's minimum thumb and the input's caret follow the rem size too.
+
 **Lists and Today**
-- The sidebar shows Today, Inbox, then the live lists by name. `TodoApp::current` is a `View` (`Today` or `List(ListId)`) and decides where new tasks go.
+- The sidebar shows Today, Inbox, then the live lists by name. `TodoApp::current` is a `View` (`Today`, `List(ListId)` or `Settings`) and decides where new tasks go.
 - Today is virtual, like `INBOX`, and the launch view. It shows live, undone tasks due today or earlier from every list (`notify::is_due`, the same rule as the tray count). A task added there goes to Inbox, due today. Its calendar icon shows the day number, in `danger` while a task is overdue. The view reloads on `HubEvent::Tick` (the 60s notify tick), so it rolls over at midnight.
 - A live task whose list is missing shows in Inbox.
 - A list has an optional emoji and a palette colour (`ListColor`, colours in `theme::list_color`). `list_name.rs` parses and formats the one text form, `[emoji] name [#colour]`, for example `🧺 Chores #blue`. The emoji is the leading token when it has no ASCII or alphanumeric character. A bare `#` means no colour.
