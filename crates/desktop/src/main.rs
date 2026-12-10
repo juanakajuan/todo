@@ -1573,7 +1573,7 @@ impl TodoApp {
         let n = self.live.iter().filter(|t| t.list_id == id).count();
         let detail = match n {
             0 => "It has no tasks.".to_owned(),
-            1 => "Its 1 task is deleted too.".to_owned(),
+            1 => "Its one task is deleted too.".to_owned(),
             n => format!("Its {n} tasks are deleted too."),
         };
         let button = |id: &'static str, label: &'static str, bg: Hsla, fg: Hsla| {

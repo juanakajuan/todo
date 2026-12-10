@@ -127,16 +127,7 @@ struct ListsView: View {
             Button("Create") { store.addList(name: draft) }
                 .disabled(draftIsBlank)
         }
-        .confirmationDialog(
-            "Delete “\(pendingDelete?.name ?? "")”?", isPresented: deleteBinding,
-            titleVisibility: .visible
-        ) {
-            Button("Delete List and Tasks", role: .destructive) {
-                if let list = pendingDelete { store.delete(list) }
-            }
-        } message: {
-            Text("Its tasks are deleted too.")
-        }
+        .confirmsListDelete($pendingDelete)
         .sheet(isPresented: $showingSettings) { SettingsView() }
         .sheet(item: $editing) { EditListSheet(list: $0) }
     }
@@ -167,9 +158,31 @@ struct ListsView: View {
     }
 
     private var draftIsBlank: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+}
 
-    private var deleteBinding: Binding<Bool> {
-        Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })
+/// Asks before a list and its tasks are deleted. Set the binding to ask; it clears on any answer.
+private struct ConfirmsListDelete: ViewModifier {
+    @Binding var pending: TaskList?
+    @Environment(TodoStore.self) private var store
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
+            "Delete “\(pending?.name ?? "")”?",
+            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete List and Tasks", role: .destructive) {
+                if let list = pending { store.delete(list) }
+            }
+        } message: {
+            Text("Its tasks are deleted too.")
+        }
+    }
+}
+
+extension View {
+    func confirmsListDelete(_ pending: Binding<TaskList?>) -> some View {
+        modifier(ConfirmsListDelete(pending: pending))
     }
 }
 

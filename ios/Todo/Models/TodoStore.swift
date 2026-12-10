@@ -132,8 +132,18 @@ final class TodoStore {
     }
 
     func delete(_ task: TaskItem) {
-        task.deleted = true
-        touch(task)
+        delete([task])
+    }
+
+    /// Tombstones the tasks in one save, so they sync as one edit.
+    func delete(_ tasks: [TaskItem]) {
+        guard !tasks.isEmpty else { return }
+        let at = stamp
+        for task in tasks {
+            task.deleted = true
+            task.updatedAt = at
+        }
+        commit()
     }
 
     private func touch(_ task: TaskItem) {

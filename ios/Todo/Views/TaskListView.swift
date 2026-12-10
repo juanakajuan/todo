@@ -14,6 +14,8 @@ struct TaskListView: View {
     @State private var today = CalendarDay(Date())
     @State private var editing: TaskItem?
     @State private var dueTarget: TaskItem?
+    @State private var editingList: TaskList?
+    @State private var pendingDelete: TaskList?
     /// The Add task row at the end of the list is open as the new-task field.
     @State private var adding = false
     @FocusState private var quickAddFocused: Bool
@@ -24,8 +26,14 @@ struct TaskListView: View {
         switch ref {
         case .today: "Today"
         case .inbox: "Inbox"
-        case .list(let id): liveLists.first { $0.id == id }?.title ?? "List"
+        case .list: currentList?.title ?? "List"
         }
+    }
+
+    /// The stored list this view shows. Nil for Today and Inbox, which have no list actions.
+    private var currentList: TaskList? {
+        guard case .list(let id) = ref else { return nil }
+        return liveLists.first { $0.id == id }
     }
 
     private var tasks: [TaskItem] {
@@ -51,10 +59,14 @@ struct TaskListView: View {
                     Button("Done") { quickAddFocused = false }
                         .accessibilityIdentifier("doneAdding")
                 }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) { viewMenu(tasks) }
             }
         }
         .sheet(item: $editing) { EditTaskSheet(task: $0) }
         .sheet(item: $dueTarget) { DueSheet(task: $0) }
+        .sheet(item: $editingList) { EditListSheet(list: $0) }
+        .confirmsListDelete($pendingDelete)
         .onChange(of: exists) { _, exists in
             if !exists { dismiss() }
         }
@@ -97,6 +109,32 @@ struct TaskListView: View {
             }
         }
         .themedList()
+    }
+
+    /// The "…" menu: list actions for a stored list, then actions every view has.
+    private func viewMenu(_ tasks: [TaskItem]) -> some View {
+        let done = tasks.filter(\.done)
+        return Menu {
+            if let list = currentList {
+                Section {
+                    Button("Edit List", systemImage: "pencil") { editingList = list }
+                    Button("Delete List", systemImage: "trash", role: .destructive) {
+                        pendingDelete = list
+                    }
+                }
+            }
+            Button("Sync Now", systemImage: "arrow.triangle.2.circlepath") {
+                Task { await sync.sync() }
+            }
+            .disabled(sync.status == .localOnly)
+            Button("Delete Completed Tasks", systemImage: "checkmark.circle") {
+                store.delete(done)
+            }
+            .disabled(done.isEmpty)
+        } label: {
+            Label("More", systemImage: "ellipsis")
+        }
+        .accessibilityIdentifier("viewMenu")
     }
 
     /// Inbox and Today are built in and always exist; a list goes away when it is deleted.
