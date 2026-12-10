@@ -444,7 +444,7 @@ impl TodoApp {
         self.finish_edit(true, window, cx);
         self.mode = Mode::Adding;
         window.focus(&self.add_input.focus_handle(cx));
-        self.task_scroll.scroll_to_item(self.tasks.len());
+        self.scroll_to_add_row();
         cx.notify();
     }
 
@@ -471,7 +471,10 @@ impl TodoApp {
         };
         self.selected = Some(task.id);
         self.save(task, cx);
-        // The input stays open for the next task, so it stays in view.
+        self.scroll_to_add_row();
+    }
+
+    fn scroll_to_add_row(&self) {
         self.task_scroll.scroll_to_item(self.tasks.len());
     }
 
@@ -556,7 +559,6 @@ impl TodoApp {
     }
 
     fn toggle_sidebar(&mut self, _: &ToggleSidebar, window: &mut Window, cx: &mut Context<Self>) {
-        // The sidebar's inputs go with it: end a rename or a new list first.
         self.finish_edit(true, window, cx);
         if matches!(self.mode, Mode::AddingList) {
             self.leave_new_list(window, cx);
@@ -738,7 +740,6 @@ impl TodoApp {
     fn toggle_selected(&mut self, _: &ToggleSelected, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.selected {
             self.toggle(id, cx);
-            // Done tasks sort last, so the selection can move out of view.
             if let Some(ix) = self.selected_index() {
                 self.task_scroll.scroll_to_item(ix);
             }
@@ -925,7 +926,6 @@ impl TodoApp {
 
 impl Render for TodoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Every size is in rems, so this one value scales the whole window.
         window.set_rem_size(self.hub.read(cx).zoom().rem_size());
         let theme = cx.theme();
         let mode_context = match self.mode {
@@ -1096,8 +1096,6 @@ impl TodoApp {
                 },
                 cx,
             ));
-        // A backdrop over the window catches the click that closes the menu, so it never
-        // reaches what is under it.
         gpui::deferred(
             div()
                 .id("display-backdrop")
@@ -1411,8 +1409,6 @@ impl TodoApp {
             .children(settings)
             .when(self.current != View::Settings, |d| {
                 d.child(
-                    // The explicit width keeps every row full width. Without it, a title that
-                    // wraps shrinks the other rows to their content.
                     div()
                         .flex_1()
                         .w_full()
@@ -1427,9 +1423,6 @@ impl TodoApp {
                                 .flex_col()
                                 .overflow_y_scroll()
                                 .track_scroll(&self.task_scroll)
-                                // One child per task, then the Add task row at index
-                                // `tasks.len()`: `scroll_to_item` indexes these.
-                                // A group's heading sits in its first row's child.
                                 .children(self.tasks.iter().enumerate().map(|(ix, task)| {
                                     let heading =
                                         self.headings.iter().find(|(start, _)| *start == ix);
@@ -1836,8 +1829,6 @@ impl TodoApp {
                             .children(meta),
                     ),
             )
-            // The divider starts under the title. Every task has one, since the Add task row
-            // follows the last.
             .child(
                 div()
                     .h(px(1.))
@@ -2002,8 +1993,8 @@ fn open_window(hub: Entity<Hub>, cx: &mut App) {
             ..Default::default()
         },
         |window, cx| {
-            // Set after creation: GPUI's Wayland backend ignores the title and app id in
-            // `WindowOptions`. The app id matches `packaging/arch/todo.desktop`.
+            // GPUI's Wayland backend drops the title and app id in `WindowOptions`:
+            // https://docs.rs/crate/gpui/0.2.2/source/src/platform/linux/wayland/window.rs
             window.set_window_title("Todo");
             window.set_app_id("todo");
             cx.new(|cx| TodoApp::new(hub, window, cx))
@@ -2035,8 +2026,8 @@ fn main() {
     let store = Store::open(local_db_path()).expect("open local database");
     let server = server_url();
     let application = Application::new().with_assets(assets::Assets);
-    // Clicking the Dock icon, or opening the app again from Spotlight, only sends a reopen
-    // event once the window is closed and the app lives on in the tray.
+    // GPUI on macOS sends reopen only while no window is open:
+    // https://docs.rs/crate/gpui/0.2.2/source/src/platform/mac/platform.rs
     application.on_reopen(show_window);
     application.run(|cx: &mut App| {
         cx.set_global(Theme::dark());
@@ -2050,7 +2041,6 @@ fn main() {
             }
         })
         .detach();
-        // With a tray the app outlives its window. Without one, nothing could reopen it.
         if !hub.read(cx).has_tray() {
             cx.on_window_closed(|cx| {
                 if cx.windows().is_empty() {

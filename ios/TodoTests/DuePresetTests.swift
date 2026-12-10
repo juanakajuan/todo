@@ -20,7 +20,6 @@ import Testing
     @Test func presetsCrossYearAndDST() {
         let newYearsEve = CalendarDay(year: 2026, month: 12, day: 31)
         #expect(DuePreset.tomorrow.day(from: newYearsEve, in: calendar) == CalendarDay(year: 2027, month: 1, day: 1))
-        // US clocks spring forward on 2027-03-14.
         let beforeDST = CalendarDay(year: 2027, month: 3, day: 10)
         #expect(DuePreset.nextWeek.day(from: beforeDST, in: calendar) == CalendarDay(year: 2027, month: 3, day: 17))
     }

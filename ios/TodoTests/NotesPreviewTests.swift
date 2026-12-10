@@ -36,7 +36,6 @@ struct NotesPreviewTests {
 
     @Test func invalidMarkdownStaysText() {
         #expect(NotesPreview.spans("[a](file:///x)") == [.text("[a](file:///x)")])
-        // The "(" before the URL still makes it a bare link; only the Markdown wrapper is literal.
         #expect(NotesPreview.spans("[](https://x.com)")
             == [.text("[]("), link("https://x.com", "https://x.com"), .text(")")])
         #expect(NotesPreview.spans("[a](https://x.com")

@@ -122,7 +122,6 @@ final class SyncService {
             status = .localOnly
             return
         }
-        // An edit that lands mid-request is picked up by one more pass, not dropped.
         guard !running else {
             rerun = true
             return

@@ -61,7 +61,6 @@ struct CalendarDay: Hashable, Comparable, Codable, Sendable {
             let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2])
         else { return nil }
         let candidate = CalendarDay(year: year, month: month, day: day)
-        // Round-tripping through Calendar rejects 2026-02-30.
         guard let date = candidate.date(in: .gregorianUTC), CalendarDay(date, in: .gregorianUTC) == candidate
         else { return nil }
         self = candidate
@@ -247,7 +246,7 @@ struct WireTask: Equatable, Codable, Sendable {
         case updatedAt = "updated_at"
     }
 
-    // `due`, `due_time`, `repeat` and `created_at` must be explicit nulls, not omitted keys, to match what Rust writes.
+    /// Writes `due`, `due_time`, `repeat` and `created_at` as explicit nulls, not omitted keys, as Rust does.
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)

@@ -23,7 +23,6 @@ final class DriverTests: XCTestCase {
         app = XCUIApplication()
         springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
 
-        // Always set: empty keeps the app local-only even if a server URL was saved in Settings.
         app.launchEnvironment["TODO_SERVER_URL"] = env["TODO_SERVER_URL"] ?? ""
         app.launch()
         write(dir, "ready", "launched \(app.state.rawValue)\nTODO_SERVER_URL=\(app.launchEnvironment["TODO_SERVER_URL"] ?? "")")
@@ -81,7 +80,6 @@ final class DriverTests: XCTestCase {
         case "sbtree":
             return springboard.debugDescription
         case "banners":
-            // Notification banners on screen now, newest first; empty when none.
             let banners = springboard.descendants(matching: .any)
                 .matching(identifier: "NotificationShortLookView").allElementsBoundByIndex
             return banners.map(\.label).joined(separator: "\n")
@@ -109,7 +107,6 @@ final class DriverTests: XCTestCase {
             el.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
             return "cleared \(current.count) characters"
         case "reveal":
-            // Opens a row's swipe actions without a full swipe (a full trailing swipe deletes).
             let el = try find(arg(0), timeout: 5)
             let what = describe(el)
             let trailing = (args.count < 2 || args[1] == "trailing")
@@ -215,10 +212,6 @@ final class DriverTests: XCTestCase {
     }
 
     private func write(_ dir: URL, _ name: String, _ text: String) {
-        let tmp = dir.appendingPathComponent(name + ".tmp")
-        let target = dir.appendingPathComponent(name)
-        try? text.write(to: tmp, atomically: false, encoding: .utf8)
-        // rename(2) is atomic, so the script never reads a half-written file.
-        _ = rename(tmp.path, target.path)
+        try? text.write(to: dir.appendingPathComponent(name), atomically: true, encoding: .utf8)
     }
 }

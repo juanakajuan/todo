@@ -261,7 +261,6 @@ pub fn arrange(
         Some(Heading::List(id)) if id == INBOX => 0,
         Some(Heading::List(id)) => 1 + lists.iter().position(|l| l.id == id).unwrap_or(0),
     };
-    // Stable, so the sort holds inside each group.
     tasks.sort_by_key(|t| rank(heading(t)));
     let mut sections: Vec<Section> = Vec::new();
     for task in tasks {

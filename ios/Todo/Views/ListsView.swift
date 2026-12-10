@@ -69,7 +69,6 @@ struct ListsView: View {
     var body: some View {
         let counts = openCounts
         let dueCount = dueNow(allTasks, today: today).count
-        // A timed task counts once its time passes, as on its row.
         let now = Date()
         let overdue = allTasks.contains { !$0.deleted && !$0.done && ($0.dueAt?.isOverdue(at: now) ?? false) }
         List {
@@ -141,7 +140,6 @@ struct ListsView: View {
         .sheet(item: $editing) { EditListSheet(list: $0) }
     }
 
-    // Swipe and long-press offer the same actions, so either gesture finds them all.
     private func editButton(_ list: TaskList) -> some View {
         Button("Edit", systemImage: "pencil") { editing = list }
     }

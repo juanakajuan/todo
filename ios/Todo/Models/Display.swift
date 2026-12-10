@@ -232,7 +232,6 @@ func arrange(
         }
     }
     var sections: [TaskSection] = []
-    // A stable partition by group keeps the sort inside each group.
     for task in shown.enumerated().sorted(by: { a, b in
         let (x, y) = (rank(heading(a.element)), rank(heading(b.element)))
         return x != y ? x < y : a.offset < b.offset

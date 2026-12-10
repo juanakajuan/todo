@@ -67,7 +67,6 @@ enum ReminderPlanner {
         }
 
         var reminders: [Reminder] = []
-        // Everything already due fires together now, so it can collapse into one summary.
         let groups = Dictionary(grouping: wanted) { max($0.fireAt, now) }
         for (fireAt, group) in groups {
             let immediate = fireAt <= now
@@ -75,7 +74,6 @@ enum ReminderPlanner {
             let members = group.map(\.task).sorted(by: dueOrder)
             let fire: Reminder.Fire = immediate ? .now : .at(fireAt)
             let stamp = Int(now.timeIntervalSince1970)
-            // Scheduled groups on one day differ by their time; 09:00 keeps the old id.
             let clock = ClockTime(fireAt, in: calendar)
             let slot = immediate ? ".\(stamp)" : clock == ClockTime(hour: notifyHour, minute: 0) ? "" : "T\(clock.text)"
             if members.count > maxIndividual {

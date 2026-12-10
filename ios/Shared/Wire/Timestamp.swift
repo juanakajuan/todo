@@ -70,15 +70,12 @@ struct Timestamp: Hashable, Comparable, Sendable {
         }
 
         var offsetSeconds = 0
-        if expect("Z", "z") {
-            // UTC
-        } else if i < bytes.count, bytes[i] == 43 || bytes[i] == 45 {
+        if !expect("Z", "z") {
+            guard i < bytes.count, bytes[i] == 43 || bytes[i] == 45 else { return nil }
             let sign = bytes[i] == 45 ? -1 : 1
             i += 1
             guard let oh = digits(2), expect(":"), let om = digits(2) else { return nil }
             offsetSeconds = sign * (oh * 3600 + om * 60)
-        } else {
-            return nil
         }
         guard i == bytes.count else { return nil }
 

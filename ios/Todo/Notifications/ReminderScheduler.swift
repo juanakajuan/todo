@@ -59,7 +59,6 @@ final class ReminderScheduler {
 
     private func apply(tasks: [DueTask], now: Date) async {
         var settings = await center.notificationSettings()
-        // The system asks once: only `.notDetermined` prompts, and only when a due date exists.
         if settings.authorizationStatus == .notDetermined, !tasks.isEmpty {
             _ = try? await center.requestAuthorization(options: [.alert, .sound])
             settings = await center.notificationSettings()

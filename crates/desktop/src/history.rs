@@ -115,12 +115,10 @@ mod tests {
 
     #[test]
     fn a_removed_view_leaves_both_directions_without_repeats() {
-        // a b a c b, then back twice: current is a, back holds [a b], forward holds [b c].
         let (mut history, current) = visited("abacb");
         let current = walk(&mut history, current, "bb").chars().last().unwrap();
         assert_eq!(current, 'a');
         history.retain(current, |v| v != 'b');
-        // Back: [a] then trailing a == current is dropped. Forward: [c].
         assert!(!history.can_go_back());
         assert_eq!(walk(&mut history, current, "ff"), "cc");
     }

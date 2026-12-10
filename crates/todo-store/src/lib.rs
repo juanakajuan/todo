@@ -62,7 +62,6 @@ impl Store {
                 );"
             ))?;
         }
-        // Local to this device and deliberately not part of `Snapshot`: each device notifies on its own.
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS notified (
                 task_id TEXT NOT NULL,

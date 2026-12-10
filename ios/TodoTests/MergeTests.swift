@@ -28,8 +28,6 @@ private func task(
     @Test func eachFieldBreaksTiesInTheRustOrder() {
         let day = CalendarDay(year: 2026, month: 12, day: 24)
         let other = WireID(UUID(uuidString: "ffffffff-0000-4000-8000-000000000000")!)
-        // Each pair differs only in the named field; the second must win. Order: deleted, done,
-        // priority, title, notes, due, list_id, due_time.
         let pairs: [(String, WireTask, WireTask)] = [
             ("deleted", task(), task(deleted: true)),
             ("done", task(), task(done: true)),
@@ -60,20 +58,16 @@ private func task(
     }
 
     @Test func earlierFieldOutranksLaterOne() {
-        // A tombstone beats a done task even though the other has a "bigger" title.
         let tomb = task("a", deleted: true)
         let finished = task("zzz", done: true)
         #expect(tomb.merged(with: finished) == tomb)
     }
 
     @Test func stringsCompareByUTF8BytesNotUnicodeOrder() {
-        // U+FF5E is 3 bytes starting 0xEF; U+1F600 is 4 bytes starting 0xF0. UTF-16 order
-        // would put the emoji first, bytes put it last.
         let bmp = task("\u{FF5E}")
         let emoji = task("\u{1F600}")
         #expect(bmp.merged(with: emoji) == emoji)
         #expect(emoji.merged(with: bmp) == emoji)
-        // Uppercase sorts before lowercase in bytes.
         #expect(task("B").merged(with: task("a")) == task("a"))
     }
 
@@ -126,7 +120,6 @@ private func task(
         for (a, b) in pairs {
             #expect(a.merged(with: b) == b.merged(with: a))
         }
-        // nil < some, colours by wire name.
         #expect(list().merged(with: list(emoji: "🧺")) == list(emoji: "🧺"))
         #expect(list(color: .blue).merged(with: list(color: .red)) == list(color: .red))
     }

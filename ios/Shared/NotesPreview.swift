@@ -8,9 +8,8 @@ enum NotesPreview {
         case link(text: String, url: URL)
     }
 
-    /// Text up to the first newline, trimmed. Empty means no preview.
+    /// Text up to the first "\n", also inside a "\r\n" pair, trimmed. Empty means no preview.
     static func firstLine(_ notes: String) -> String {
-        // Split on the unicode scalar so "\r\n" (one Character) still breaks at the "\n".
         let line = notes.unicodeScalars.prefix { $0 != "\n" }
         return String(String.UnicodeScalarView(line)).trimmingCharacters(in: .whitespacesAndNewlines)
     }

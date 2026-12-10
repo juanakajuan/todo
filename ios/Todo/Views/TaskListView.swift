@@ -47,7 +47,6 @@ struct TaskListView: View {
 
     var body: some View {
         let sections = sections
-        // Redraws each minute, so a timed task turns overdue when its time passes.
         TimelineView(.everyMinute) { timeline in
             list(sections, now: timeline.date)
         }
@@ -99,8 +98,6 @@ struct TaskListView: View {
 
     private func list(_ sections: [TaskSection], now: Date) -> some View {
         let live = Set(liveLists.map(\.id))
-        // With nothing to show there is still one section, for the Add task row. Ungrouped,
-        // that row ends the one section.
         let groups = sections.isEmpty ? [TaskSection(heading: nil, tasks: [])] : sections
         let undone = sections.reduce(0) { $0 + $1.tasks.filter { !$0.done }.count }
         return List {
@@ -114,7 +111,6 @@ struct TaskListView: View {
                     header(section, first: section.id == groups.first?.id, undone: undone)
                 }
             }
-            // Grouped, the Add task row is not part of the last group.
             if groups.first?.heading != nil {
                 Section { addRow.listRowBackground(Theme.surface) }
             }
@@ -243,14 +239,11 @@ struct TaskListView: View {
     }
 
     private func submit() {
-        // A task added in Today goes to Inbox and is due today, so it stays in view.
         store.addTask(title: draft, in: ref.id, due: ref == .today ? today : nil)
         draft = ""
-        // Return dismisses the keyboard by default; keep it up for the next task.
         quickAddFocused = true
     }
 
-    // Swipe and long-press offer the same actions, so either gesture finds them all.
     private func doneButton(_ task: TaskItem) -> some View {
         Button(
             task.done ? "Undo" : "Done",
@@ -332,7 +325,6 @@ struct TaskRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            // The divider starts at the title, not under the checkbox.
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
         .contentShape(Rectangle())

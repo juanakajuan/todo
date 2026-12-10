@@ -1053,7 +1053,6 @@ fn back_and_forward_keys_move_through_the_views_shown(cx: &mut TestAppContext) {
     create_list(&app, cx, "Home");
     let home = View::List(list(&app, cx, "Home").id);
     cx.simulate_keystrokes("secondary-2");
-    // Today, Home, Inbox.
     cx.simulate_keystrokes("secondary-[");
     assert_eq!(current(&app, cx), home);
     cx.simulate_keystrokes("secondary-[");
@@ -1106,7 +1105,6 @@ fn a_deleted_list_leaves_the_history(cx: &mut TestAppContext) {
     create_list(&app, cx, "Home");
     create_list(&app, cx, "Work");
     let work = View::List(list(&app, cx, "Work").id);
-    // Today, Home, Work, Home, then deleting Home lands on Inbox.
     cx.simulate_keystrokes("secondary-3 secondary-shift-backspace");
     assert_eq!(current(&app, cx), INBOX_VIEW);
     cx.simulate_keystrokes("secondary-[");
@@ -1244,7 +1242,6 @@ fn n_edits_the_notes_and_enter_stores_them(cx: &mut TestAppContext) {
     let milk = task(&app, cx, "milk");
     assert_eq!(milk.notes, "see [docs](https://a.dev) or https://b.dev.");
     assert!(milk.updated_at > before);
-    // Back to browsing: `space` toggles instead of typing.
     cx.simulate_keystrokes("space");
     assert!(task(&app, cx, "milk").done);
 }

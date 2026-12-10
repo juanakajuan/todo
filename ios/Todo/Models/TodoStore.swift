@@ -23,7 +23,6 @@ final class TodoStore {
 
     nonisolated static let inbox = WireID.inbox.uuid
 
-    // MARK: Sync
 
     func snapshot() throws -> Snapshot {
         Snapshot(
@@ -73,7 +72,6 @@ final class TodoStore {
         didChange()
     }
 
-    // MARK: Edits
 
     private var stamp: Timestamp { Timestamp(now()) }
 
