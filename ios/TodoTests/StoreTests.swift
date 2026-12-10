@@ -50,10 +50,12 @@ func makeStore(now: @escaping () -> Date = Date.init) throws -> TodoStore {
         clock += 5
         store.delete([a, b])
         #expect(edits == 1)
-        #expect(a.deleted)
-        #expect(b.deleted)
-        #expect(!keep.deleted)
-        #expect(a.updatedAt == b.updatedAt && a.updatedAt > keep.updatedAt)
+        let tasks = Dictionary(
+            uniqueKeysWithValues: try store.snapshot().tasks.map { ($0.title, $0) })
+        #expect(tasks["a"]?.deleted == true && tasks["b"]?.deleted == true)
+        #expect(tasks["keep"]?.deleted == false)
+        let stamps = ["a", "b", "keep"].compactMap { tasks[$0]?.updatedAt }
+        #expect(stamps.count == 3 && stamps[0] == stamps[1] && stamps[0] > stamps[2])
         store.delete([])
         #expect(edits == 1)
     }
