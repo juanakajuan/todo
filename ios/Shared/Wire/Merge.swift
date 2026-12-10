@@ -75,6 +75,8 @@ extension WireList {
             { Order.compare(updatedAt, other.updatedAt) },
             { Order.compare(deleted, other.deleted) },
             { Order.compare(name, other.name) },
+            { Order.compare(emoji, other.emoji) },
+            { Order.compare(color?.rawValue, other.color?.rawValue) },
         ])
     }
 

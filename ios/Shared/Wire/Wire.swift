@@ -272,10 +272,35 @@ struct WireList: Equatable, Codable, Sendable {
     var name: String
     var updatedAt: Timestamp
     var deleted: Bool
+    /// Rows from before issue #27 have neither field, so both decode to nil.
+    var emoji: String? = nil
+    var color: ListColor? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, name, deleted
+        case id, name, deleted, emoji, color
         case updatedAt = "updated_at"
+    }
+
+    init(
+        id: WireID, name: String, updatedAt: Timestamp, deleted: Bool,
+        emoji: String? = nil, color: ListColor? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.updatedAt = updatedAt
+        self.deleted = deleted
+        self.emoji = emoji
+        self.color = color
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(WireID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        updatedAt = try c.decode(Timestamp.self, forKey: .updatedAt)
+        deleted = try c.decode(Bool.self, forKey: .deleted)
+        emoji = try c.decodeIfPresent(String.self, forKey: .emoji)
+        color = try c.decodeIfPresent(ListColor.self, forKey: .color)
     }
 }
 

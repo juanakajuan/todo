@@ -51,7 +51,7 @@ struct ListsView: View {
 
     @State private var showingNewList = false
     @State private var showingSettings = false
-    @State private var renaming: TaskList?
+    @State private var editing: TaskList?
     @State private var pendingDelete: TaskList?
     @State private var draft = ""
     @State private var today = CalendarDay(Date())
@@ -86,16 +86,18 @@ struct ListsView: View {
                 .listRowBackground(Theme.surface)
                 ForEach(lists) { list in
                     NavigationLink(value: ListRef.list(list.id)) {
-                        row(list.name, systemImage: "list.bullet", count: counts[list.id] ?? 0)
+                        row(
+                            list.title, systemImage: "list.bullet", count: counts[list.id] ?? 0,
+                            tint: list.color.map(Theme.list))
                     }
                     .listRowBackground(Theme.surface)
                     .contextMenu {
-                        renameButton(list)
+                        editButton(list)
                         deleteButton(list)
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         deleteButton(list)
-                        renameButton(list).tint(Theme.accent)
+                        editButton(list).tint(Theme.accent)
                     }
                 }
             }
@@ -125,12 +127,6 @@ struct ListsView: View {
             Button("Create") { store.addList(name: draft) }
                 .disabled(draftIsBlank)
         }
-        .alert("Rename List", isPresented: renamingBinding) {
-            TextField("Name", text: $draft)
-            Button("Cancel", role: .cancel) {}
-            Button("Rename") { if let list = renaming { store.rename(list, to: draft) } }
-                .disabled(draftIsBlank)
-        }
         .confirmationDialog(
             "Delete “\(pendingDelete?.name ?? "")”?", isPresented: deleteBinding,
             titleVisibility: .visible
@@ -142,14 +138,12 @@ struct ListsView: View {
             Text("Its tasks are deleted too.")
         }
         .sheet(isPresented: $showingSettings) { SettingsView() }
+        .sheet(item: $editing) { EditListSheet(list: $0) }
     }
 
     // Swipe and long-press offer the same actions, so either gesture finds them all.
-    private func renameButton(_ list: TaskList) -> some View {
-        Button("Rename", systemImage: "pencil") {
-            draft = list.name
-            renaming = list
-        }
+    private func editButton(_ list: TaskList) -> some View {
+        Button("Edit", systemImage: "pencil") { editing = list }
     }
 
     private func deleteButton(_ list: TaskList) -> some View {
@@ -173,10 +167,6 @@ struct ListsView: View {
     }
 
     private var draftIsBlank: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-
-    private var renamingBinding: Binding<Bool> {
-        Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
-    }
 
     private var deleteBinding: Binding<Bool> {
         Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })

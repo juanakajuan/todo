@@ -25,6 +25,18 @@ import Testing
         #expect(listLabel(home: homeID, viewing: inbox) == nil)
     }
 
+    @Test func emojiGoesBeforeTheName() {
+        #expect(listTitle(name: "Home", emoji: "🧺") == "🧺 Home")
+        #expect(listTitle(name: "Home", emoji: nil) == "Home")
+    }
+
+    @Test func emojiFieldKeepsOneCharacter() {
+        #expect(normalizedEmoji("") == nil)
+        #expect(normalizedEmoji("  ") == nil)
+        #expect(normalizedEmoji("🧺🏠") == "🧺")
+        #expect(normalizedEmoji("🇸🇪x") == "🇸🇪")
+    }
+
     @Test func todayNamesEveryList() {
         #expect(listLabel(home: inbox, viewing: nil) == inbox)
         #expect(listLabel(home: work, viewing: nil) == work)

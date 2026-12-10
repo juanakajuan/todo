@@ -13,10 +13,20 @@ func listLabel(home: UUID, viewing: UUID?) -> UUID? {
     home == viewing ? nil : home
 }
 
+/// A list's name with its emoji in front, if it has one.
+func listTitle(name: String, emoji: String?) -> String {
+    emoji.map { "\($0) \(name)" } ?? name
+}
+
+/// An emoji field keeps one Character (a flag or a family is one), or nothing when blank.
+func normalizedEmoji(_ text: String) -> String? {
+    text.trimmingCharacters(in: .whitespacesAndNewlines).first.map(String.init)
+}
+
 /// What a row's list label shows: the built-in Inbox, or a live list by name.
 enum ListBadge: Equatable {
     case inbox
-    case list(String)
+    case list(title: String)
 }
 
 /// (done, undated last, due, title), like the desktop: within a day, timed tasks come first in
