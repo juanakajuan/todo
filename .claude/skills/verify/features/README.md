@@ -35,4 +35,5 @@ Each feature file starts with an H1 title and one paragraph that describes the u
 - [Due dates](./due-dates.md): set, change and clear a due date, the error state, labels, and sort order.
 - [Notifications](./notifications.md): announce due and overdue tasks from 09:00, once per task and due date.
 - [Sync](./sync.md): push local edits to the server and pull edits from other devices.
+- [Settings and zoom](./settings.md): the Settings view and the UI scale, with its keys and buttons.
 - [Tray](./tray.md): the tray icon with the due count, and the app staying alive when its window closes. Not reachable in the nested session.

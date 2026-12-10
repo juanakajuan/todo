@@ -12,8 +12,9 @@ pub const BACK: &str = "icons/back.svg";
 pub const FORWARD: &str = "icons/forward.svg";
 pub const DISPLAY: &str = "icons/display.svg";
 pub const CHECK: &str = "icons/check.svg";
+pub const SETTINGS: &str = "icons/settings.svg";
 
-const FILES: [(&str, &[u8]); 9] = [
+const FILES: [(&str, &[u8]); 10] = [
     (CALENDAR, include_bytes!("../assets/icons/calendar.svg")),
     (INBOX, include_bytes!("../assets/icons/inbox.svg")),
     (PLUS, include_bytes!("../assets/icons/plus.svg")),
@@ -23,6 +24,7 @@ const FILES: [(&str, &[u8]); 9] = [
     (FORWARD, include_bytes!("../assets/icons/forward.svg")),
     (DISPLAY, include_bytes!("../assets/icons/display.svg")),
     (CHECK, include_bytes!("../assets/icons/check.svg")),
+    (SETTINGS, include_bytes!("../assets/icons/settings.svg")),
 ];
 
 /// The icons compiled into the binary. GPUI's `svg()` loads through this.

@@ -81,7 +81,7 @@ impl Group {
     pub fn choices(view: View) -> [Group; 2] {
         match view {
             View::Today => [Group::None, Group::List],
-            View::List(_) => [Group::None, Group::Due],
+            View::List(_) | View::Settings => [Group::None, Group::Due],
         }
     }
 
@@ -115,7 +115,7 @@ impl Display {
         Self {
             sort: Sort::Smart,
             group: Group::None,
-            show_completed: matches!(view, View::List(_)),
+            show_completed: !matches!(view, View::Today),
         }
     }
 
@@ -124,6 +124,7 @@ impl Display {
         match view {
             View::Today => "display:today".into(),
             View::List(id) => format!("display:{}", id.0),
+            View::Settings => "display:settings".into(),
         }
     }
 
@@ -216,12 +217,13 @@ pub struct Section {
     pub tasks: Vec<Task>,
 }
 
-/// Whether `task` belongs in `view`. Today holds live, undone tasks due today or earlier.
+/// Whether `task` belongs in `view`. Settings shows no tasks. Today holds live, undone tasks due today or earlier.
 /// With completed tasks shown, it also holds those of them checked off today: done, and
 /// last changed today.
 fn belongs(task: &Task, lists: &[List], view: View, display: Display, today: NaiveDate) -> bool {
     let completed_ok = display.show_completed || !task.done;
     match view {
+        View::Settings => false,
         View::List(id) => completed_ok && home(task.list_id, lists) == id,
         View::Today => {
             notify::is_due(task, today)

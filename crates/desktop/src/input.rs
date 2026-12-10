@@ -572,7 +572,7 @@ impl Element for TextElement {
                 Some(fill(
                     Bounds::new(
                         point(bounds.left() + cursor_pos, bounds.top()),
-                        size(px(2.), bounds.bottom() - bounds.top()),
+                        size(window.rem_size() / 8., bounds.bottom() - bounds.top()),
                     ),
                     accent,
                 )),
