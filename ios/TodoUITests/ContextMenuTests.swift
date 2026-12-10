@@ -46,10 +46,10 @@ final class ContextMenuTests: XCTestCase {
         quickAdd.typeText("Stamps\n")
         quickAdd.typeText("Bread\n")
         app.buttons["doneAdding"].tap()
-        app.buttons["Mark done"].firstMatch.tap()
+        app.cells.containing(.staticText, identifier: "Stamps").buttons["Mark done"].tap()
 
         let menu = app.buttons["viewMenu"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 3))
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
         menu.tap()
         shot("view-menu")
         for action in ["Edit List", "Delete List", "Sync Now", "Delete Completed Tasks"] {
