@@ -57,8 +57,8 @@ final class ContextMenuTests: XCTestCase {
         }
         XCTAssertFalse(app.buttons["Sync Now"].isEnabled, "local-only has nothing to sync with")
         app.buttons["Delete Completed Tasks"].tap()
-        XCTAssertEqual(app.buttons["Mark not done"].exists, false)
-        XCTAssertEqual(app.buttons["Mark done"].count, 1)
+        XCTAssertTrue(app.staticTexts["Stamps"].waitForNonExistence(timeout: 3), "the done task stays")
+        XCTAssertTrue(app.staticTexts["Bread"].exists, "an undone task went too")
 
         menu.tap()
         app.buttons["Edit List"].tap()
