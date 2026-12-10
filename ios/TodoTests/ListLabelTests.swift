@@ -35,6 +35,9 @@ import Testing
         #expect(normalizedEmoji("  ") == nil)
         #expect(normalizedEmoji("🧺🏠") == "🧺")
         #expect(normalizedEmoji("🇸🇪x") == "🇸🇪")
+        #expect(normalizedEmoji("A") == nil)
+        #expect(normalizedEmoji("é") == nil)
+        #expect(normalizedEmoji("1️⃣") == nil)
     }
 
     @Test func todayNamesEveryList() {
