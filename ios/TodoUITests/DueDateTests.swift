@@ -98,6 +98,41 @@ final class DueDateTests: XCTestCase {
     }
 
     @MainActor
+    func testKeyboardDoesNotCoverRepeatMenuAfterQuickAdd() throws {
+        let row = app.cells.containing(.staticText, identifier: "Water plants").firstMatch
+        openDueSheet()
+        app.buttons["Today"].tap()
+        XCTAssertTrue(app.navigationBars["Due"].waitForNonExistence(timeout: 3))
+        app.tap()
+        XCTAssertTrue(row.staticTexts["Today"].waitForExistence(timeout: 3))
+
+        let firstAdd = app.openAddTask()
+        firstAdd.typeText("Buy milk\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3), "quick-add should keep the keyboard up")
+
+        openDueSheet()
+        let dueRepeat = app.buttons["dueRepeat"]
+        XCTAssertTrue(dueRepeat.waitForExistence(timeout: 3))
+        dueRepeat.tap()
+        XCTAssertTrue(app.buttons["Daily"].waitForExistence(timeout: 3), "Repeat menu choices should appear")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "keyboard should not cover the Due sheet's Repeat menu")
+        app.buttons["Daily"].tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.navigationBars["Due"].waitForNonExistence(timeout: 3))
+
+        let secondAdd = app.openAddTask()
+        secondAdd.typeText("Call mom\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3), "quick-add should keep the keyboard up")
+
+        openEditSheet()
+        let editRepeat = app.buttons["dueRepeat"]
+        XCTAssertTrue(editRepeat.waitForExistence(timeout: 3))
+        editRepeat.tap()
+        XCTAssertTrue(app.buttons["Daily"].waitForExistence(timeout: 3), "Repeat menu choices should appear")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "keyboard should not cover the Edit Task sheet's Repeat menu")
+    }
+
+    @MainActor
     private func openDueSheet() {
         let row = app.cells.containing(.staticText, identifier: "Water plants").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 3))
