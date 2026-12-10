@@ -34,6 +34,59 @@ final class ContextMenuTests: XCTestCase {
     }
 
     @MainActor
+    func testViewMenuDeletesCompletedTasksAndEditsAndDeletesTheList() throws {
+        app.buttons["addList"].tap()
+        let name = app.alerts["New List"].textFields.firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 3))
+        name.typeText("Errands")
+        app.alerts["New List"].buttons["Create"].tap()
+        app.staticTexts["Errands"].tap()
+
+        let quickAdd = app.openAddTask()
+        quickAdd.typeText("Stamps\n")
+        quickAdd.typeText("Bread\n")
+        app.buttons["doneAdding"].tap()
+        app.cells.containing(.staticText, identifier: "Stamps").buttons["Mark done"].tap()
+
+        let menu = app.buttons["viewMenu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        shot("view-menu")
+        for action in ["Edit List", "Delete List", "Sync Now", "Delete Completed Tasks"] {
+            XCTAssertTrue(app.buttons[action].waitForExistence(timeout: 3), "menu lacks \(action)")
+        }
+        XCTAssertFalse(app.buttons["Sync Now"].isEnabled, "local-only has nothing to sync with")
+        app.buttons["Delete Completed Tasks"].tap()
+        XCTAssertTrue(app.staticTexts["Stamps"].waitForNonExistence(timeout: 3), "the done task stays")
+        XCTAssertTrue(app.staticTexts["Bread"].exists, "an undone task went too")
+
+        menu.tap()
+        app.buttons["Edit List"].tap()
+        XCTAssertTrue(app.navigationBars["Edit List"].waitForExistence(timeout: 3))
+        app.buttons["Cancel"].tap()
+
+        menu.tap()
+        app.buttons["Delete List"].tap()
+        XCTAssertTrue(app.buttons["Delete List and Tasks"].waitForExistence(timeout: 3))
+        shot("view-menu-confirm")
+        app.buttons["Delete List and Tasks"].tap()
+        XCTAssertTrue(app.buttons["addList"].waitForExistence(timeout: 3), "the deleted list's view stays open")
+        XCTAssertFalse(app.staticTexts["Errands"].exists)
+    }
+
+    @MainActor
+    func testInboxMenuHasNoListActions() throws {
+        app.staticTexts["Inbox"].tap()
+        let menu = app.buttons["viewMenu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 3))
+        menu.tap()
+        XCTAssertTrue(app.buttons["Delete Completed Tasks"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["Delete Completed Tasks"].isEnabled, "nothing is done yet")
+        XCTAssertFalse(app.buttons["Edit List"].exists)
+        XCTAssertFalse(app.buttons["Delete List"].exists)
+    }
+
+    @MainActor
     func testTaskMenuOffersDoneDueEditAndDelete() throws {
         app.staticTexts["Inbox"].tap()
         let quickAdd = app.openAddTask()

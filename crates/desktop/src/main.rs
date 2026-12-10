@@ -53,7 +53,12 @@ actions!(
         OpenSettings,
         ZoomIn,
         ZoomOut,
-        ZoomReset
+        ZoomReset,
+        OpenMenu,
+        CloseMenu,
+        ConfirmDeleteList,
+        SyncNow,
+        DeleteCompleted
     ]
 );
 
@@ -93,6 +98,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-[", GoBack, browsing),
         KeyBinding::new("secondary-]", GoForward, browsing),
         KeyBinding::new("escape", CloseDisplay, browsing),
+        KeyBinding::new("escape", CloseMenu, Some("Menu")),
+        KeyBinding::new("enter", ConfirmDeleteList, Some("Menu")),
     ]);
     cx.bind_keys(
         (0..9)
@@ -126,6 +133,16 @@ enum Mode {
         input: Entity<TextInput>,
         _subscriptions: [Subscription; 2],
     },
+    /// The toolbar's "…" menu is open. It holds the focus, so no browsing key fires under it.
+    Menu(Menu),
+}
+
+/// What the open "…" menu shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Menu {
+    Items,
+    /// Asks before `ConfirmDeleteList` deletes this list and its tasks.
+    ConfirmDelete(ListId),
 }
 
 /// What the task pane shows.
@@ -330,6 +347,11 @@ impl TodoApp {
         {
             self.current = View::List(INBOX);
             self.selected = None;
+        }
+        if let Mode::Menu(Menu::ConfirmDelete(id)) = self.mode
+            && !self.lists.iter().any(|l| l.id == id)
+        {
+            self.mode = Mode::Menu(Menu::Items);
         }
         let lists = &self.lists;
         self.history.retain(self.current, |view| match view {
@@ -674,12 +696,26 @@ impl TodoApp {
         cx.notify();
     }
 
-    fn delete_list(&mut self, _: &DeleteList, _: &mut Window, cx: &mut Context<Self>) {
-        let View::List(id) = self.current else {
+    /// Opens the "…" menu, asking to confirm the delete of the current list.
+    fn delete_list(&mut self, _: &DeleteList, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(list) = self.current_list() {
+            let id = list.id;
+            self.open_menu(Menu::ConfirmDelete(id), window, cx);
+        }
+    }
+
+    fn confirm_delete_list(
+        &mut self,
+        _: &ConfirmDeleteList,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Mode::Menu(Menu::ConfirmDelete(id)) = self.mode else {
             return;
         };
+        self.mode = Mode::Browsing;
         let Some(mut list) = self.lists.iter().find(|l| l.id == id).cloned() else {
-            return;
+            return cx.notify();
         };
         list.deleted = true;
         let tasks = self
@@ -693,6 +729,72 @@ impl TodoApp {
             })
             .collect();
         self.save_all(tasks, vec![list], cx);
+    }
+
+    /// The stored list the view shows. None for Today and Inbox.
+    fn current_list(&self) -> Option<&List> {
+        let View::List(id) = self.current else {
+            return None;
+        };
+        self.lists.iter().find(|l| l.id == id)
+    }
+
+    fn open_menu(&mut self, menu: Menu, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_edit(true, window, cx);
+        self.list_error = None;
+        window.focus(&self.focus_handle);
+        self.display_open = false;
+        self.mode = Mode::Menu(menu);
+        cx.notify();
+    }
+
+    fn show_menu(&mut self, _: &OpenMenu, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_menu(Menu::Items, window, cx);
+    }
+
+    fn close_menu(&mut self, _: &CloseMenu, _: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.mode, Mode::Menu(_)) {
+            self.mode = Mode::Browsing;
+            cx.notify();
+        }
+    }
+
+    fn sync_now(&mut self, _: &SyncNow, _: &mut Window, cx: &mut Context<Self>) {
+        self.hub.update(cx, |hub, cx| hub.sync_now(cx));
+    }
+
+    /// The done tasks that belong to the current view, also those "Show completed" hides.
+    fn completed_in_view(&self) -> Vec<Task> {
+        let display = Display {
+            show_completed: true,
+            ..self.display
+        };
+        display::arrange(&self.live, &self.lists, self.current, display, self.today())
+            .into_iter()
+            .flat_map(|section| section.tasks)
+            .filter(|t| t.done)
+            .collect()
+    }
+
+    fn delete_completed(&mut self, _: &DeleteCompleted, _: &mut Window, cx: &mut Context<Self>) {
+        let done: Vec<Task> = self
+            .completed_in_view()
+            .into_iter()
+            .map(|mut t| {
+                t.deleted = true;
+                t
+            })
+            .collect();
+        if done.is_empty() {
+            return;
+        }
+        if self
+            .selected
+            .is_some_and(|id| done.iter().any(|t| t.id == id))
+        {
+            self.selected = None;
+        }
+        self.save_all(done, Vec::new(), cx);
     }
 
     fn toggle(&mut self, id: TaskId, cx: &mut Context<Self>) {
@@ -936,6 +1038,7 @@ impl Render for TodoApp {
             Mode::EditingNotes { .. } => "EditingNotes",
             Mode::AddingList => "AddingList",
             Mode::RenamingList { .. } => "RenamingList",
+            Mode::Menu(_) => "Menu",
         };
         div()
             .key_context(format!("{CONTEXT} {mode_context}").as_str())
@@ -961,6 +1064,11 @@ impl Render for TodoApp {
             .on_action(cx.listener(Self::zoom_in))
             .on_action(cx.listener(Self::zoom_out))
             .on_action(cx.listener(Self::zoom_reset))
+            .on_action(cx.listener(Self::show_menu))
+            .on_action(cx.listener(Self::close_menu))
+            .on_action(cx.listener(Self::confirm_delete_list))
+            .on_action(cx.listener(Self::sync_now))
+            .on_action(cx.listener(Self::delete_completed))
             .relative()
             .size_full()
             .flex()
@@ -977,11 +1085,13 @@ impl Render for TodoApp {
                     .child(self.render_tasks(cx)),
             )
             .when(self.display_open, |d| d.child(self.render_display_menu(cx)))
+            .when_some(self.render_menu(window, cx), ParentElement::child)
     }
 }
 
 impl TodoApp {
     /// The sidebar toggle, then back and forward, which dim when there is nothing to go to.
+    /// The "…" menu button sits at the far right.
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let button =
@@ -1029,6 +1139,7 @@ impl TodoApp {
                     true,
                     Box::new(ToggleDisplay),
                 ))
+                .child(button("menu", assets::MORE, true, Box::new(OpenMenu)))
             })
     }
 
@@ -1054,7 +1165,7 @@ impl TodoApp {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .absolute()
             .top(rem(38.))
-            .right(rem(8.))
+            .right(rem(40.))
             .w(rem(200.))
             .p_1()
             .flex()
@@ -1708,6 +1819,198 @@ impl TodoApp {
                     .text_color(theme.danger)
                     .child(e.to_string())
             }))
+    }
+
+    /// The open "…" menu, over a backdrop that closes it on a click outside.
+    fn render_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let Mode::Menu(menu) = self.mode else {
+            return None;
+        };
+        let theme = cx.theme();
+        let panel = div()
+            .id("menu-panel")
+            .absolute()
+            .top(rem(38.))
+            .right(rem(8.))
+            .w(rem(260.))
+            .p_1()
+            .flex()
+            .flex_col()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.surface)
+            .shadow_lg()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        let panel = match menu {
+            Menu::Items => panel.children(self.menu_items(window, cx)),
+            Menu::ConfirmDelete(id) => panel.child(self.render_confirm_delete(id, cx)),
+        };
+        Some(gpui::deferred(
+            div()
+                .id("menu-backdrop")
+                .occlude()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| this.close_menu(&CloseMenu, window, cx)),
+                )
+                .child(panel),
+        ))
+    }
+
+    /// List actions for a stored list, then the actions every view has. A dim item does
+    /// nothing. Each item shows its key, where it has one.
+    fn menu_items(&self, window: &Window, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let theme = cx.theme();
+        let browsing = gpui::KeyContext::parse("Todo Browsing").ok();
+        let item = |id: &'static str,
+                    label: &'static str,
+                    enabled: bool,
+                    danger: bool,
+                    action: Box<dyn Action>| {
+            let key = browsing.clone().and_then(|context| {
+                window.highest_precedence_binding_for_action_in_context(action.as_ref(), context)
+            });
+            let key = key.map(|binding| {
+                binding
+                    .keystrokes()
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            });
+            let color = match (enabled, danger) {
+                (false, _) => theme.text_muted.opacity(0.5),
+                (true, true) => theme.danger,
+                (true, false) => theme.text,
+            };
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .h(rem(28.))
+                .px_2()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_4()
+                .rounded_md()
+                .text_sm()
+                .text_color(color)
+                .child(label)
+                .children(key.map(|key| div().text_color(theme.text_muted).child(key)))
+                .when(enabled, |d| {
+                    d.cursor_pointer()
+                        .hover(|s| s.bg(theme.surface_hover))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.close_menu(&CloseMenu, window, cx);
+                            window.dispatch_action(action.boxed_clone(), cx);
+                        }))
+                })
+                .into_any_element()
+        };
+        let mut items = Vec::new();
+        if self.current_list().is_some() {
+            items.push(item(
+                "menu-rename",
+                "Rename, icon and colour",
+                true,
+                false,
+                Box::new(RenameList),
+            ));
+            items.push(item(
+                "menu-delete-list",
+                "Delete list…",
+                true,
+                true,
+                Box::new(DeleteList),
+            ));
+            items.push(div().my_1().h(px(1.)).bg(theme.border).into_any_element());
+        }
+        let can_sync = self.hub.read(cx).can_sync();
+        items.push(item(
+            "menu-sync",
+            "Sync now",
+            can_sync,
+            false,
+            Box::new(SyncNow),
+        ));
+        let any_done = !self.completed_in_view().is_empty();
+        items.push(item(
+            "menu-delete-completed",
+            "Delete completed tasks",
+            any_done,
+            false,
+            Box::new(DeleteCompleted),
+        ));
+        items
+    }
+
+    /// Asks before a list and its tasks go. Enter deletes, Escape cancels.
+    fn render_confirm_delete(&self, id: ListId, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = cx.theme();
+        let name = self
+            .lists
+            .iter()
+            .find(|l| l.id == id)
+            .map(|l| match &l.emoji {
+                Some(emoji) => format!("{emoji} {}", l.name),
+                None => l.name.clone(),
+            })
+            .unwrap_or_default();
+        let n = self.live.iter().filter(|t| t.list_id == id).count();
+        let detail = match n {
+            0 => "It has no tasks.".to_owned(),
+            1 => "Its one task is deleted too.".to_owned(),
+            n => format!("Its {n} tasks are deleted too."),
+        };
+        let button = |id: &'static str, label: &'static str, bg: Hsla, fg: Hsla| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .h(rem(28.))
+                .px_3()
+                .flex()
+                .items_center()
+                .rounded_md()
+                .text_sm()
+                .bg(bg)
+                .text_color(fg)
+                .cursor_pointer()
+                .hover(|s| s.opacity(0.85))
+                .child(label)
+        };
+        div()
+            .p_2()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_sm().child(format!("Delete “{name}”?")))
+            .child(div().text_sm().text_color(theme.text_muted).child(detail))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        button("menu-cancel", "Cancel", theme.surface_hover, theme.text).on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.close_menu(&CloseMenu, window, cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        button("menu-confirm-delete", "Delete", theme.danger, theme.text).on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.confirm_delete_list(&ConfirmDeleteList, window, cx);
+                            }),
+                        ),
+                    ),
+            )
     }
 
     /// The view's title. Today adds its icon and a muted count of its tasks.

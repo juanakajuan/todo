@@ -367,7 +367,7 @@ fn deleting_a_list_tombstones_it_and_its_tasks_and_returns_to_inbox(cx: &mut Tes
     cx.simulate_keystrokes("secondary-3");
     add_task(cx, "milk");
     add_task(cx, "eggs");
-    cx.simulate_keystrokes("secondary-shift-backspace");
+    cx.simulate_keystrokes("secondary-shift-backspace enter");
 
     assert_eq!(current(&app, cx), INBOX_VIEW);
     assert!(list(&app, cx, "Home").deleted);
@@ -1105,7 +1105,7 @@ fn a_deleted_list_leaves_the_history(cx: &mut TestAppContext) {
     create_list(&app, cx, "Home");
     create_list(&app, cx, "Work");
     let work = View::List(list(&app, cx, "Work").id);
-    cx.simulate_keystrokes("secondary-3 secondary-shift-backspace");
+    cx.simulate_keystrokes("secondary-3 secondary-shift-backspace enter");
     assert_eq!(current(&app, cx), INBOX_VIEW);
     cx.simulate_keystrokes("secondary-[");
     assert_eq!(current(&app, cx), work);
@@ -1518,4 +1518,165 @@ fn settings_has_no_display_menu(cx: &mut TestAppContext) {
     assert!(!display_open(&app, cx), "opening Settings closes the menu");
     cx.dispatch_action(crate::ToggleDisplay);
     assert!(!display_open(&app, cx), "Settings has no menu to open");
+}
+
+fn drawn(cx: &mut VisualTestContext, name: &'static str) -> bool {
+    cx.update(|window, cx| window.draw(cx).clear());
+    cx.debug_bounds(name).is_some()
+}
+
+fn menu(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> Option<crate::Menu> {
+    app.read_with(cx, |app, _| match app.mode {
+        crate::Mode::Menu(menu) => Some(menu),
+        _ => None,
+    })
+}
+
+/// Clicks the toolbar's "…" button, then an item of the menu it opens.
+fn menu_click(cx: &mut VisualTestContext, item: &'static str) {
+    click(cx, "menu");
+    assert!(drawn(cx, item), "{item} is not in the menu");
+    click(cx, item);
+}
+
+#[gpui::test]
+fn the_menu_deletes_a_list_only_after_confirming(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    create_list(&app, cx, "Home");
+    add_task(cx, "milk");
+    let home = list(&app, cx, "Home").id;
+
+    menu_click(cx, "menu-delete-list");
+    assert_eq!(menu(&app, cx), Some(crate::Menu::ConfirmDelete(home)));
+    assert!(drawn(cx, "menu-confirm-delete"));
+    click(cx, "menu-cancel");
+    assert_eq!(menu(&app, cx), None);
+    assert!(!list(&app, cx, "Home").deleted);
+
+    menu_click(cx, "menu-delete-list");
+    click(cx, "menu-confirm-delete");
+    assert_eq!(menu(&app, cx), None);
+    assert!(list(&app, cx, "Home").deleted);
+    assert!(task(&app, cx, "milk").deleted);
+    assert_eq!(current(&app, cx), INBOX_VIEW);
+}
+
+#[gpui::test]
+fn the_delete_list_key_asks_first_and_escape_keeps_the_list(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    create_list(&app, cx, "Home");
+    let home = list(&app, cx, "Home").id;
+    cx.simulate_keystrokes("secondary-shift-backspace");
+    assert_eq!(menu(&app, cx), Some(crate::Menu::ConfirmDelete(home)));
+    cx.simulate_keystrokes("j escape");
+    assert_eq!(menu(&app, cx), None);
+    assert!(!list(&app, cx, "Home").deleted);
+    assert_eq!(current(&app, cx), View::List(home));
+}
+
+#[gpui::test]
+fn the_menu_opens_the_rename_input_written_out(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    create_list(&app, cx, "Home");
+    menu_click(cx, "menu-rename");
+    assert_eq!(rename_input(&app, cx).as_deref(), Some("Home"));
+}
+
+#[gpui::test]
+fn today_and_inbox_menus_have_no_list_actions(cx: &mut TestAppContext) {
+    let (app, cx) = start(cx);
+    for view in ["secondary-1", "secondary-2"] {
+        cx.simulate_keystrokes(view);
+        click(cx, "menu");
+        assert!(menu(&app, cx).is_some());
+        assert!(drawn(cx, "menu-sync") && drawn(cx, "menu-delete-completed"));
+        assert!(!drawn(cx, "menu-rename") && !drawn(cx, "menu-delete-list"));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(menu(&app, cx), None);
+    }
+}
+
+#[gpui::test]
+fn a_click_outside_the_menu_closes_it(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    click(cx, "menu");
+    assert_eq!(menu(&app, cx), Some(crate::Menu::Items));
+    click(cx, "tasks");
+    assert_eq!(menu(&app, cx), None);
+}
+
+#[gpui::test]
+fn sync_now_is_dim_and_inert_when_local_only(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    menu_click(cx, "menu-sync");
+    assert_eq!(
+        menu(&app, cx),
+        Some(crate::Menu::Items),
+        "a dim item does nothing"
+    );
+}
+
+#[gpui::test]
+fn delete_completed_tombstones_only_the_done_tasks_in_view(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    create_list(&app, cx, "Home");
+    add_task(cx, "elsewhere");
+    cx.simulate_keystrokes("j space secondary-2");
+    seed(&app, cx, &["a", "b", "c"]);
+    cx.simulate_keystrokes("j space k space");
+    assert!(task(&app, cx, "a").done && task(&app, cx, "c").done);
+
+    menu_click(cx, "menu-delete-completed");
+    assert_eq!(menu(&app, cx), None);
+    assert!(task(&app, cx, "a").deleted && task(&app, cx, "c").deleted);
+    assert!(!task(&app, cx, "b").deleted);
+    assert!(
+        !task(&app, cx, "elsewhere").deleted,
+        "another list keeps its done tasks"
+    );
+    assert_eq!(titles(&app, cx), ["b"]);
+
+    click(cx, "menu");
+    click(cx, "menu-delete-completed");
+    assert_eq!(
+        menu(&app, cx),
+        Some(crate::Menu::Items),
+        "dim with nothing done"
+    );
+}
+
+#[gpui::test]
+fn a_list_deleted_by_a_sync_drops_the_delete_question(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    create_list(&app, cx, "Home");
+    cx.simulate_keystrokes("secondary-shift-backspace");
+    let mut gone = list(&app, cx, "Home");
+    gone.deleted = true;
+    app.update(cx, |app, cx| app.save_all(Vec::new(), vec![gone], cx));
+    assert_eq!(menu(&app, cx), Some(crate::Menu::Items));
+}
+
+#[gpui::test]
+fn delete_completed_also_deletes_done_tasks_the_display_hides(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["a", "b"]);
+    cx.simulate_keystrokes("j space");
+    click_drawn(cx, "display");
+    click_drawn(cx, "display-completed");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(titles(&app, cx), ["b"]);
+
+    menu_click(cx, "menu-delete-completed");
+    assert!(task(&app, cx, "a").deleted);
+    assert!(!task(&app, cx, "b").deleted);
+}
+
+#[gpui::test]
+fn opening_the_view_menu_closes_the_display_menu(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    click_drawn(cx, "display");
+    assert!(display_open(&app, cx));
+    cx.dispatch_action(crate::OpenMenu);
+    assert!(!display_open(&app, cx));
+    assert_eq!(menu(&app, cx), Some(crate::Menu::Items));
 }

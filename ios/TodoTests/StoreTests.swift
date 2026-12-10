@@ -39,6 +39,27 @@ func makeStore(now: @escaping () -> Date = Date.init) throws -> TodoStore {
         #expect(snapshot.tasks.count == 1 && snapshot.tasks[0].deleted)
     }
 
+    @Test func deletingTasksTombstonesThemInOneEdit() throws {
+        var clock = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = try makeStore(now: { clock })
+        let a = try #require(store.addTask(title: "a", in: TodoStore.inbox))
+        let b = try #require(store.addTask(title: "b", in: TodoStore.inbox))
+        let keep = try #require(store.addTask(title: "keep", in: TodoStore.inbox))
+        var edits = 0
+        store.didEdit = { edits += 1 }
+        clock += 5
+        store.delete([a, b])
+        #expect(edits == 1)
+        let tasks = Dictionary(
+            uniqueKeysWithValues: try store.snapshot().tasks.map { ($0.title, $0) })
+        #expect(tasks["a"]?.deleted == true && tasks["b"]?.deleted == true)
+        #expect(tasks["keep"]?.deleted == false)
+        let stamps = ["a", "b", "keep"].compactMap { tasks[$0]?.updatedAt }
+        #expect(stamps.count == 3 && stamps[0] == stamps[1] && stamps[0] > stamps[2])
+        store.delete([])
+        #expect(edits == 1)
+    }
+
     @Test func deletingAListTombstonesItsTasksOnly() throws {
         let store = try makeStore()
         let list = try #require(store.addList(name: "Home"))
