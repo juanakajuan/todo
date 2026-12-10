@@ -50,7 +50,9 @@ func makeStore(now: @escaping () -> Date = Date.init) throws -> TodoStore {
         clock += 5
         store.delete([a, b])
         #expect(edits == 1)
-        #expect(a.deleted && b.deleted && !keep.deleted)
+        #expect(a.deleted)
+        #expect(b.deleted)
+        #expect(!keep.deleted)
         #expect(a.updatedAt == b.updatedAt && a.updatedAt > keep.updatedAt)
         store.delete([])
         #expect(edits == 1)
