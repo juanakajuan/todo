@@ -111,6 +111,16 @@ impl Hub {
     /// Called after a local edit is saved.
     pub fn edited(&self, cx: &mut Context<Self>) {
         self.update_tray();
+        self.sync_now(cx);
+    }
+
+    /// False when the app runs local-only.
+    pub fn can_sync(&self) -> bool {
+        self.server.is_some()
+    }
+
+    /// Starts one sync with the server now, outside the 30s loop. A no-op when local-only.
+    pub fn sync_now(&self, cx: &mut Context<Self>) {
         if self.server.is_some() {
             cx.spawn(async move |this, cx| Self::sync_once(&this, cx).await)
                 .detach();
