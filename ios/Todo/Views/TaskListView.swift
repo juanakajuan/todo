@@ -201,6 +201,7 @@ struct TaskRow: View {
     let onToggle: () -> Void
     let onEdit: () -> Void
 
+    private var notesLine: String { NotesPreview.firstLine(task.notes) }
     private var due: DueLabel? { task.dueAt.map { dueLabel(for: $0, now: now) } }
 
     var body: some View {
@@ -225,6 +226,12 @@ struct TaskRow: View {
                             .foregroundStyle(Theme.flag(task.priority))
                             .accessibilityLabel("\(task.priority.rawValue) priority")
                     }
+                }
+                if !notesLine.isEmpty {
+                    Text(NotesPreview.attributed(notesLine))
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.textMuted)
+                        .lineLimit(1)
                 }
                 if due != nil || list != nil {
                     HStack(spacing: 8) {
