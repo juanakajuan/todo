@@ -1182,7 +1182,7 @@ impl TodoApp {
             div()
                 .id(name)
                 .debug_selector(move || name.into())
-                .size(px(14.))
+                .size(px(12.))
                 .flex_none()
                 .rounded_full()
                 .border_1()
@@ -1205,12 +1205,11 @@ impl TodoApp {
             .flex()
             .flex_col()
             .gap_1()
-            .px_2()
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_1()
+                    .gap(px(3.))
                     .child(swatch("swatch-none", None))
                     .children(
                         ListColor::ALL
