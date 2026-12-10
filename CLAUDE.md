@@ -103,6 +103,8 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 
 **Keys**
 - Keys are GPUI actions. `Browsing` bindings fire only in browsing mode.
+- `n` edits the first line of the selected task's notes in place (`Mode::EditingNotes`). Enter or blur saves it, Escape cancels, and later lines of the notes stay.
+- A row shows that first line under the title, muted and on one line. `notes.rs` finds the links: `[text](url)` and bare `http(s)` URLs. A click on a link calls `cx.open_url`.
 - `secondary-1` to `9` select the Nth sidebar entry (1 is Today, 2 is Inbox). `secondary-shift-n` focuses the new-list input. `secondary-r` (or a double-click) renames the current list. `secondary-shift-backspace` deletes the list and its tasks.
 
 **Tests**

@@ -3,6 +3,7 @@ mod due;
 mod history;
 mod hub;
 mod input;
+mod notes;
 mod notify;
 mod theme;
 mod tray;
@@ -33,6 +34,7 @@ actions!(
         ToggleSelected,
         EditSelected,
         EditDue,
+        EditNotes,
         DeleteSelected,
         NewList,
         RenameList,
@@ -64,6 +66,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("space", ToggleSelected, browsing),
         KeyBinding::new("enter", EditSelected, browsing),
         KeyBinding::new("d", EditDue, browsing),
+        KeyBinding::new("n", EditNotes, browsing),
         KeyBinding::new("backspace", DeleteSelected, browsing),
         KeyBinding::new("delete", DeleteSelected, browsing),
         KeyBinding::new("secondary-backspace", DeleteSelected, browsing),
@@ -92,6 +95,11 @@ enum Mode {
         input: Entity<TextInput>,
         /// Set when the last Enter did not parse. The input stays open and shows it.
         error: Option<DueError>,
+        _subscriptions: [Subscription; 2],
+    },
+    EditingNotes {
+        id: TaskId,
+        input: Entity<TextInput>,
         _subscriptions: [Subscription; 2],
     },
     AddingList,
@@ -631,6 +639,35 @@ impl TodoApp {
         }
     }
 
+    fn edit_notes(&mut self, _: &EditNotes, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.selected {
+            self.start_notes(id, window, cx);
+        }
+    }
+
+    fn start_notes(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_edit(true, window, cx);
+        let Some(task) = self.tasks.iter().find(|t| t.id == id) else {
+            return;
+        };
+        let line = notes::first_line(&task.notes).to_owned();
+        let input = cx.new(|cx| TextInput::new("Notes", &line, cx));
+        let events = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+            InputEvent::Submit => this.finish_edit(true, window, cx),
+            InputEvent::Cancel => this.finish_edit(false, window, cx),
+        });
+        let blur = cx.on_focus_out(&input.focus_handle(cx), window, |this, _, window, cx| {
+            this.finish_edit(true, window, cx);
+        });
+        window.focus(&input.focus_handle(cx));
+        self.mode = Mode::EditingNotes {
+            id,
+            input,
+            _subscriptions: [events, blur],
+        };
+        cx.notify();
+    }
+
     fn edit_selected(&mut self, _: &EditSelected, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.selected {
             self.start_edit(id, window, cx);
@@ -683,6 +720,20 @@ impl TodoApp {
                     self.edit(id, |t| t.set_schedule(due), cx);
                 }
             }
+            Mode::EditingNotes { id, input, .. } => {
+                let line = input.read(cx).text().to_owned();
+                let notes = self
+                    .tasks
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map(|t| notes::replace_first_line(&t.notes, &line));
+                if commit
+                    && let Some(notes) = notes
+                    && self.tasks.iter().any(|t| t.id == id && t.notes != notes)
+                {
+                    self.edit(id, |t| t.notes = notes, cx);
+                }
+            }
             Mode::RenamingList { id, input, .. } => {
                 let name = input.read(cx).text().trim().to_owned();
                 let list = self.lists.iter().find(|l| l.id == id).cloned();
@@ -713,6 +764,7 @@ impl Render for TodoApp {
             Mode::Adding => "Adding",
             Mode::Editing { .. } => "Editing",
             Mode::EditingDue { .. } => "EditingDue",
+            Mode::EditingNotes { .. } => "EditingNotes",
             Mode::AddingList => "AddingList",
             Mode::RenamingList { .. } => "RenamingList",
         };
@@ -725,6 +777,7 @@ impl Render for TodoApp {
             .on_action(cx.listener(Self::toggle_selected))
             .on_action(cx.listener(Self::edit_selected))
             .on_action(cx.listener(Self::edit_due))
+            .on_action(cx.listener(Self::edit_notes))
             .on_action(cx.listener(Self::delete_selected))
             .on_action(cx.listener(Self::select_list))
             .on_action(cx.listener(Self::new_list))
@@ -975,6 +1028,59 @@ impl TodoApp {
             })
     }
 
+    /// The first line of the notes under the title, with its links clickable, or the notes
+    /// input while it is open. `None` when there are no notes to show.
+    fn render_notes(&self, task: &Task, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+        let theme = cx.theme();
+        if let Mode::EditingNotes { id, input, .. } = &self.mode
+            && *id == task.id
+        {
+            return Some(input.clone().into_any_element());
+        }
+        let line = notes::first_line(&task.notes);
+        if line.is_empty() {
+            return None;
+        }
+        let mut text = String::new();
+        let mut ranges = Vec::new();
+        let mut urls = Vec::new();
+        for span in notes::spans(line) {
+            match span {
+                notes::Span::Text(t) => text.push_str(t),
+                notes::Span::Link { text: t, url } => {
+                    ranges.push(text.len()..text.len() + t.len());
+                    urls.push(url.to_owned());
+                    text.push_str(t);
+                }
+            }
+        }
+        let underline = gpui::HighlightStyle {
+            color: Some(theme.accent),
+            underline: Some(gpui::UnderlineStyle {
+                thickness: px(1.),
+                color: Some(theme.accent),
+                wavy: false,
+            }),
+            ..Default::default()
+        };
+        let styled = gpui::StyledText::new(text)
+            .with_highlights(ranges.iter().map(|r| (r.clone(), underline)));
+        Some(
+            div()
+                .text_sm()
+                .text_color(theme.text_muted)
+                .truncate()
+                .child(
+                    gpui::InteractiveText::new(
+                        gpui::SharedString::from(format!("notes-{}", task.id.0)),
+                        styled,
+                    )
+                    .on_click(ranges, move |ix, _, cx| cx.open_url(&urls[ix])),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// The line under the title: the due label on the left, the list label on the right, or the
     /// due editor while it is open. `None` when there is nothing to show.
     fn render_meta(
@@ -1184,6 +1290,7 @@ impl TodoApp {
                                     })
                                     .child(task.title.clone()),
                             })
+                            .children(self.render_notes(task, cx))
                             .children(meta),
                     ),
             )

@@ -1133,3 +1133,54 @@ fn a_hidden_sidebar_stays_hidden_after_a_relaunch(cx: &mut TestAppContext) {
     assert!(!sidebar_shown(cx));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[gpui::test]
+fn n_edits_the_notes_and_enter_stores_them(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["milk"]);
+    let before = task(&app, cx, "milk").updated_at;
+    cx.simulate_keystrokes("j n");
+    cx.simulate_input("see [docs](https://a.dev) or https://b.dev.");
+    cx.simulate_keystrokes("enter");
+    let milk = task(&app, cx, "milk");
+    assert_eq!(milk.notes, "see [docs](https://a.dev) or https://b.dev.");
+    assert!(milk.updated_at > before);
+    // Back to browsing: `space` toggles instead of typing.
+    cx.simulate_keystrokes("space");
+    assert!(task(&app, cx, "milk").done);
+}
+
+#[gpui::test]
+fn editing_the_notes_keeps_the_later_lines(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["milk"]);
+    let mut milk = task(&app, cx, "milk");
+    milk.notes = "first\nsecond\nthird".into();
+    app.update(cx, |app, cx| app.save(milk, cx));
+    cx.simulate_keystrokes("j n");
+    cx.simulate_input(" edited");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(task(&app, cx, "milk").notes, "first edited\nsecond\nthird");
+}
+
+#[gpui::test]
+fn clearing_the_notes_line_drops_only_that_line(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["milk"]);
+    let mut milk = task(&app, cx, "milk");
+    milk.notes = "first\nsecond".into();
+    app.update(cx, |app, cx| app.save(milk, cx));
+    cx.simulate_keystrokes("j n");
+    cx.simulate_keystrokes("secondary-a backspace enter");
+    assert_eq!(task(&app, cx, "milk").notes, "second");
+}
+
+#[gpui::test]
+fn escape_cancels_a_notes_edit(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["milk"]);
+    cx.simulate_keystrokes("j n");
+    cx.simulate_input("draft");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(task(&app, cx, "milk").notes, "");
+}
