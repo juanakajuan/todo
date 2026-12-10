@@ -24,7 +24,7 @@ struct TaskListView: View {
         switch ref {
         case .today: "Today"
         case .inbox: "Inbox"
-        case .list(let id): liveLists.first { $0.id == id }?.name ?? "List"
+        case .list(let id): liveLists.first { $0.id == id }?.title ?? "List"
         }
     }
 
@@ -114,7 +114,7 @@ struct TaskListView: View {
             return nil
         }
         if id == WireID.inbox.uuid { return .inbox }
-        return .list(liveLists.first { $0.id == id }?.name ?? "")
+        return .list(title: liveLists.first { $0.id == id }?.title ?? "")
     }
 
     /// The last row of every list: an accent plus and a muted "Add task". A tap turns it into
@@ -262,8 +262,8 @@ struct TaskRow: View {
             Label("Inbox", systemImage: "tray")
                 .labelStyle(MetaLabelStyle())
                 .foregroundStyle(Theme.textMuted)
-        case .list(let name):
-            Text("#\(name)").foregroundStyle(Theme.textMuted)
+        case .list(let title):
+            Text("#\(title)").foregroundStyle(Theme.textMuted)
         }
     }
 

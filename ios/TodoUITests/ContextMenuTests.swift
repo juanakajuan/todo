@@ -14,7 +14,7 @@ final class ContextMenuTests: XCTestCase {
     }
 
     @MainActor
-    func testListMenuOffersRenameAndDelete() throws {
+    func testListMenuOffersEditAndDelete() throws {
         app.buttons["addList"].tap()
         let name = app.alerts["New List"].textFields.firstMatch
         XCTAssertTrue(name.waitForExistence(timeout: 3))
@@ -25,7 +25,7 @@ final class ContextMenuTests: XCTestCase {
         XCTAssertTrue(list.waitForExistence(timeout: 3))
         list.press(forDuration: 1)
         shot("list-menu")
-        XCTAssertTrue(app.buttons["Rename"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Edit"].waitForExistence(timeout: 3))
         app.buttons["Delete"].tap()
 
         XCTAssertTrue(app.buttons["Delete List and Tasks"].waitForExistence(timeout: 3))

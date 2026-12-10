@@ -94,3 +94,95 @@ struct DueSheet: View {
         .presentationDetents([.medium, .large])
     }
 }
+
+/// Name, emoji and colour of a list. Like Edit Task it holds a draft: only Cancel or Save close
+/// a changed one.
+struct EditListSheet: View {
+    let list: TaskList
+
+    @Environment(TodoStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var emoji: String
+    @State private var color: ListColor?
+
+    init(list: TaskList) {
+        self.list = list
+        _name = State(initialValue: list.name)
+        _emoji = State(initialValue: list.emoji ?? "")
+        _color = State(initialValue: list.color)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Name", text: $name).accessibilityIdentifier("listName")
+                    TextField("Emoji", text: $emoji)
+                        .accessibilityIdentifier("listEmoji")
+                        // One Character, so a flag or a family still fits.
+                        .onChange(of: emoji) { _, new in
+                            let one = normalizedEmoji(new) ?? ""
+                            if one != new { emoji = one }
+                        }
+                }
+                .listRowBackground(Theme.surface)
+                Section("Colour") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 14) {
+                            swatch(nil)
+                            ForEach(ListColor.allCases, id: \.self) { swatch($0) }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+                .listRowBackground(Theme.surface)
+            }
+            .themedList()
+            .navigationTitle("Edit List")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        store.edit(list, name: name, emoji: emoji, color: color)
+                        dismiss()
+                    }
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .presentationDetents([.medium])
+        .interactiveDismissDisabled(hasChanges)
+    }
+
+    private var hasChanges: Bool {
+        name != list.name || normalizedEmoji(emoji) != list.emoji || color != list.color
+    }
+
+    private func swatch(_ option: ListColor?) -> some View {
+        let label = option.map { $0.rawValue.capitalized } ?? "None"
+        return Button {
+            color = option
+        } label: {
+            ZStack {
+                if let option {
+                    Circle().fill(Theme.list(option))
+                } else {
+                    Circle().strokeBorder(Theme.textMuted, lineWidth: 1.5)
+                    Image(systemName: "slash.circle").foregroundStyle(Theme.textMuted)
+                }
+                if color == option {
+                    Circle().strokeBorder(Theme.text, lineWidth: 2).padding(-4)
+                }
+            }
+            .frame(width: 28, height: 28)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(color == option ? .isSelected : [])
+        .accessibilityIdentifier("color-\(option?.rawValue ?? "none")")
+    }
+}

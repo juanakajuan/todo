@@ -10,6 +10,33 @@ func fixtureData(_ name: String) throws -> Data {
     return try Data(contentsOf: url)
 }
 
+@Suite struct WireListTests {
+    private let id = WireID()
+    private let at = Timestamp(nanosSinceEpoch: 1)
+
+    @Test func rowsWithoutEmojiOrColourDecodeToNil() throws {
+        let json = """
+            {"id":"\(id.text)","name":"Home","updated_at":"2026-12-05T22:00:00Z","deleted":false}
+            """
+        let list = try JSONDecoder().decode(WireList.self, from: Data(json.utf8))
+        #expect(list.emoji == nil && list.color == nil)
+    }
+
+    @Test func emojiAndColourRoundTripByWireName() throws {
+        let list = WireList(
+            id: id, name: "Home", updatedAt: at, deleted: false, emoji: "🧺", color: .purple)
+        let data = try JSONEncoder().encode(list)
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["color"] as? String == "purple")
+        #expect(try JSONDecoder().decode(WireList.self, from: data) == list)
+    }
+
+    @Test func serverFixtureStillParses() throws {
+        let snapshot = try JSONDecoder().decode(Snapshot.self, from: fixtureData("server_snapshot"))
+        #expect(!snapshot.lists.isEmpty)
+    }
+}
+
 @Suite struct TimestampTests {
     @Test func parsesNineDigitsMicrosAndNone() throws {
         let nine = try #require(Timestamp(rfc3339: "2026-12-05T22:56:43.471227307Z"))
