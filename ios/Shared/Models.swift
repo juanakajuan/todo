@@ -115,13 +115,26 @@ final class TaskList {
     var name: String
     var updatedAtNanos: Int64
     var deleted: Bool
+    var emoji: String?
+    /// `ListColor.rawValue`; read and write it through `color`.
+    var colorName: String?
 
     init(wire: WireList) {
         id = wire.id.uuid
         name = wire.name
         updatedAtNanos = wire.updatedAt.nanosSinceEpoch
         deleted = wire.deleted
+        emoji = wire.emoji
+        colorName = wire.color?.rawValue
     }
+
+    var color: ListColor? {
+        get { colorName.flatMap(ListColor.init(rawValue:)) }
+        set { colorName = newValue?.rawValue }
+    }
+
+    /// The name with its emoji in front, as every list label shows it.
+    var title: String { listTitle(name: name, emoji: emoji) }
 
     var updatedAt: Timestamp {
         get { Timestamp(nanosSinceEpoch: updatedAtNanos) }
@@ -129,12 +142,16 @@ final class TaskList {
     }
 
     var wire: WireList {
-        WireList(id: WireID(id), name: name, updatedAt: updatedAt, deleted: deleted)
+        WireList(
+            id: WireID(id), name: name, updatedAt: updatedAt, deleted: deleted,
+            emoji: emoji, color: color)
     }
 
     func apply(_ wire: WireList) {
         name = wire.name
         updatedAt = wire.updatedAt
         deleted = wire.deleted
+        emoji = wire.emoji
+        color = wire.color
     }
 }

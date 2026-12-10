@@ -152,10 +152,15 @@ final class TodoStore {
         return list
     }
 
-    func rename(_ list: TaskList, to name: String) {
+    func edit(_ list: TaskList, name: String, emoji: String?, color: ListColor?) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name != list.name else { return }
+        let emoji = emoji.flatMap(normalizedEmoji)
+        guard !name.isEmpty,
+            name != list.name || emoji != list.emoji || color != list.color
+        else { return }
         list.name = name
+        list.emoji = emoji
+        list.color = color
         list.updatedAt = stamp
         commit()
     }

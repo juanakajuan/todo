@@ -24,6 +24,21 @@ enum Theme {
         }
     }
 
+    /// A list's colour. The same palette as `list_hex` in `crates/desktop/src/theme.rs`.
+    static func list(_ color: ListColor) -> Color {
+        switch color {
+        case .red: Color(hex: 0xFF453A)
+        case .orange: Color(hex: 0xFF9F0A)
+        case .yellow: Color(hex: 0xFFD60A)
+        case .green: Color(hex: 0x30D158)
+        case .teal: Color(hex: 0x40C8E0)
+        case .blue: Color(hex: 0x0A84FF)
+        case .purple: Color(hex: 0xBF5AF2)
+        case .pink: Color(hex: 0xFF375F)
+        case .grey: Color(hex: 0x98989D)
+        }
+    }
+
     /// A due label's colour, in the app and the widget alike.
     static func due(_ urgency: Urgency) -> Color {
         switch urgency {

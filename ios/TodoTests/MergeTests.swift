@@ -111,6 +111,26 @@ private func task(
         #expect(list("z").merged(with: later) == later)
     }
 
+    @Test func listMergeIsCommutativeWhenOnlyEmojiOrColourDiffers() {
+        let id = WireID()
+        func list(emoji: String? = nil, color: ListColor? = nil) -> WireList {
+            WireList(id: id, name: "n", updatedAt: t0, deleted: false, emoji: emoji, color: color)
+        }
+        let pairs = [
+            (list(), list(emoji: "🧺")),
+            (list(emoji: "a"), list(emoji: "b")),
+            (list(), list(color: .red)),
+            (list(color: .blue), list(color: .red)),
+            (list(emoji: "🧺", color: .blue), list(emoji: "🧺", color: .teal)),
+        ]
+        for (a, b) in pairs {
+            #expect(a.merged(with: b) == b.merged(with: a))
+        }
+        // nil < some, colours by wire name.
+        #expect(list().merged(with: list(emoji: "🧺")) == list(emoji: "🧺"))
+        #expect(list(color: .blue).merged(with: list(color: .red)) == list(color: .red))
+    }
+
     @Test func idsOrderByLowercaseText() {
         let a = WireID(UUID(uuidString: "0A000000-0000-4000-8000-000000000000")!)
         let b = WireID(UUID(uuidString: "0b000000-0000-4000-8000-000000000000")!)

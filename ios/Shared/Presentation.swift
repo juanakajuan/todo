@@ -13,10 +13,27 @@ func listLabel(home: UUID, viewing: UUID?) -> UUID? {
     home == viewing ? nil : home
 }
 
+/// A list's name with its emoji in front, if it has one.
+func listTitle(name: String, emoji: String?) -> String {
+    emoji.map { "\($0) \(name)" } ?? name
+}
+
+/// An emoji field keeps one Character (a flag or a family is one), or nothing when blank. Like
+/// `list_name::is_emoji` on the desktop, a Character with an ASCII, letter or digit scalar is
+/// not an emoji, so the desktop's `[emoji] name` text form reads it back the same.
+func normalizedEmoji(_ text: String) -> String? {
+    guard let first = text.trimmingCharacters(in: .whitespacesAndNewlines).first,
+        first.unicodeScalars.allSatisfy({
+            !$0.isASCII && !CharacterSet.alphanumerics.contains($0)
+        })
+    else { return nil }
+    return String(first)
+}
+
 /// What a row's list label shows: the built-in Inbox, or a live list by name.
 enum ListBadge: Equatable {
     case inbox
-    case list(String)
+    case list(title: String)
 }
 
 /// (done, undated last, due, title), like the desktop: within a day, timed tasks come first in

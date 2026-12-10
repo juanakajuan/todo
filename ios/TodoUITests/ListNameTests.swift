@@ -1,6 +1,6 @@
 import XCTest
 
-/// The New List and Rename List alerts refuse a blank name. Needs no server.
+/// The New List alert and the Edit List sheet refuse a blank name. Needs no server.
 final class ListNameTests: XCTestCase {
     @MainActor
     func testBlankNameCannotBeSubmitted() {
@@ -33,18 +33,23 @@ final class ListNameTests: XCTestCase {
         let row = app.staticTexts["Home"]
         XCTAssertTrue(row.waitForExistence(timeout: 3))
         row.press(forDuration: 1)
-        app.buttons["Rename"].tap()
-        let rename = app.alerts["Rename List"]
-        XCTAssertTrue(rename.waitForExistence(timeout: 3))
-        let field = rename.textFields.firstMatch
+        app.buttons["Edit"].tap()
+        let sheet = app.navigationBars["Edit List"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 3))
+        let field = app.textFields["listName"]
+        field.tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Home".count) + " ")
-        XCTAssertFalse(rename.buttons["Rename"].isEnabled, "Rename with a blank name")
-        rename.buttons["Rename"].tap()
-        shot("rename-blank-tapped")
-        XCTAssertTrue(rename.exists, "a blank Rename closed the alert")
+        XCTAssertFalse(sheet.buttons["Save"].isEnabled, "Save with a blank name")
         field.typeText("Errands")
-        XCTAssertTrue(rename.buttons["Rename"].isEnabled)
-        rename.buttons["Rename"].tap()
-        XCTAssertTrue(app.staticTexts["Errands"].waitForExistence(timeout: 3))
+        let emoji = app.textFields["listEmoji"]
+        emoji.tap()
+        emoji.typeText("a")
+        XCTAssertEqual(emoji.value as? String, "Emoji", "the emoji field refuses a letter")
+        emoji.typeText("🧺🏠")
+        XCTAssertEqual(emoji.value as? String, "🧺", "the emoji field keeps one character")
+        app.buttons["Green"].tap()
+        shot("edit-list-sheet")
+        sheet.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["🧺 Errands"].waitForExistence(timeout: 3))
     }
 }

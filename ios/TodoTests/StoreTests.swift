@@ -55,6 +55,20 @@ func makeStore(now: @escaping () -> Date = Date.init) throws -> TodoStore {
         #expect(deleted(other.id) == false && deleted(elsewhere.id) == false)
     }
 
+    @Test func editingAListStampsAndSyncsEmojiAndColour() throws {
+        var clock = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = try makeStore(now: { clock })
+        let list = try #require(store.addList(name: "Home"))
+        let before = list.updatedAt
+        clock += 1
+        store.edit(list, name: "Home", emoji: "🧺🏠", color: .green)
+        #expect(list.emoji == "🧺" && list.color == .green)
+        #expect(list.updatedAt > before)
+        let wire = try #require(try store.snapshot().lists.first)
+        #expect(wire.emoji == "🧺" && wire.color == .green)
+        #expect(TaskList(wire: wire).wire == wire)
+    }
+
     @Test func mergeAppliesNewerRemoteKeepsNewerLocalAndInsertsNew() throws {
         var clock = Date(timeIntervalSince1970: 1_800_000_000)
         let store = try makeStore(now: { clock })
