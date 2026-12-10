@@ -43,11 +43,13 @@ final class ListNameTests: XCTestCase {
         field.typeText("Errands")
         let emoji = app.textFields["listEmoji"]
         emoji.tap()
-        emoji.typeText("ab")
-        XCTAssertEqual(emoji.value as? String, "a", "the emoji field keeps one character")
+        emoji.typeText("a")
+        XCTAssertEqual(emoji.value as? String, "Emoji", "the emoji field refuses a letter")
+        emoji.typeText("🧺🏠")
+        XCTAssertEqual(emoji.value as? String, "🧺", "the emoji field keeps one character")
         app.buttons["Green"].tap()
         shot("edit-list-sheet")
         sheet.buttons["Save"].tap()
-        XCTAssertTrue(app.staticTexts["a Errands"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["🧺 Errands"].waitForExistence(timeout: 3))
     }
 }
