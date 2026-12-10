@@ -5,7 +5,8 @@ extension XCUIApplication {
     @MainActor
     func showLists() {
         if buttons["addList"].waitForExistence(timeout: 5) { return }
-        navigationBars.buttons.firstMatch.tap()
+        // The view menu also sits in the bar; Back is the other button.
+        navigationBars.buttons.matching(NSPredicate(format: "identifier != 'viewMenu'")).firstMatch.tap()
         XCTAssertTrue(buttons["addList"].waitForExistence(timeout: 5), "Back did not reach the lists")
     }
 
