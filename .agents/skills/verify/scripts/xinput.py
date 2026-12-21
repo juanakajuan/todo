@@ -59,6 +59,7 @@ NAMES = {
 CHARS = {
     " ": "space", "-": "minus", "+": "plus", "/": "slash", ":": "colon", ".": "period",
     ",": "comma", "_": "underscore", "'": "apostrophe", "!": "exclam", "?": "question",
+    "#": "numbersign", "@": "at",
 }
 STEP = 0.02
 
@@ -103,13 +104,13 @@ def type_text(text):
             press(shift, False)
 
 
-def click(x, y, count):
+def click(x, y, count, button=1):
     xtst.XTestFakeMotionEvent(display, -1, x, y, 0)
     x11.XFlush(display)
     time.sleep(0.1)
     for _ in range(count):
-        xtst.XTestFakeButtonEvent(display, 1, 1, 0)
-        xtst.XTestFakeButtonEvent(display, 1, 0, 0)
+        xtst.XTestFakeButtonEvent(display, button, 1, 0)
+        xtst.XTestFakeButtonEvent(display, button, 0, 0)
         x11.XFlush(display)
         time.sleep(0.05)
 
@@ -133,9 +134,11 @@ def main(argv):
         case ["type", text]:
             type_text(text)
         case ["click", x, y]:
-            click(int(x), int(y), 1)
+            click(int(x), int(y), 1, 1)
         case ["click", x, y, n]:
-            click(int(x), int(y), int(n))
+            click(int(x), int(y), int(n), 1)
+        case ["rclick", x, y]:
+            click(int(x), int(y), 1, 3)
         case ["windows"]:
             windows()
         case _:

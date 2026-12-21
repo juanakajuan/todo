@@ -14,9 +14,13 @@ die() { echo "verify: $*" >&2; exit 1; }
 alive() { [[ -n ${1:-} ]] && kill -0 "$1" 2>/dev/null; }
 load_state() { [[ -f $STATE ]] || die "no run '$RUN' (start one with: verify.sh up)"; source "$STATE"; }
 load_session() {
+  local host_display=${DISPLAY:-}
+  unset DISPLAY XAUTHORITY
   load_state
   [[ -f $DATA/session.env ]] || die "session not started yet"
   source "$DATA/session.env"
+  [[ -n ${DISPLAY:-} ]] || die "nested session has no DISPLAY; refusing to send input"
+  [[ -z $host_display || $DISPLAY != "$host_display" ]] || die "refusing to target host DISPLAY=$host_display"
   export DISPLAY XAUTHORITY
 }
 
@@ -50,6 +54,12 @@ cmd_up() {
     [[ $(curl -fsS "$url/health" 2>/dev/null) == ok ]] || die "scratch server did not answer /health (see $DATA/server.log)"
   fi
 
+  local runtime_dir
+  runtime_dir=$(mktemp -d "${TMPDIR:-/tmp}/todo-verify-${RUN}.XXXXXX")
+  mkdir -p "$runtime_dir/run"
+  chmod 700 "$runtime_dir/run"
+  echo "RUNTIME_DIR=$runtime_dir" >>"$STATE"
+
   # Runs inside the nested session: it inherits kwin's DISPLAY, XAUTHORITY and private D-Bus.
   cat >"$DATA/session.sh" <<EOF
 #!/usr/bin/env bash
@@ -67,11 +77,24 @@ mv "$DATA/session.env.tmp" "$DATA/session.env"
 wait \$!
 EOF
   chmod +x "$DATA/session.sh"
-  # A private config dir for the nested KWin only. It pre-approves XTEST input, which
-  # KWin otherwise holds behind a "Remote Control" dialog. The real kwinrc is never read.
-  mkdir -p "$DATA/config"
+  # Private dirs for nested KWin so it never touches real ~/.config, ~/.local/state or ~/.local/share
+  # (KDE Bug 528567) and keeps XDG_RUNTIME_DIR short enough for the 108-byte Unix socket limit.
+  mkdir -p "$DATA/home" "$DATA/config" "$DATA/state" "$DATA/data" "$DATA/cache"
   printf '[Xwayland]\nXwaylandEisNoPrompt=true\n' >"$DATA/config/kwinrc"
-  XDG_CONFIG_HOME=$DATA/config setsid dbus-run-session -- kwin_wayland --virtual --xwayland --no-lockscreen \
+  env \
+    -u DBUS_SESSION_BUS_ADDRESS \
+    -u WAYLAND_DISPLAY \
+    -u DISPLAY \
+    -u KDE_FULL_SESSION \
+    -u SESSION_MANAGER \
+    -u DESKTOP_SESSION \
+    HOME="$DATA/home" \
+    XDG_CONFIG_HOME="$DATA/config" \
+    XDG_STATE_HOME="$DATA/state" \
+    XDG_DATA_HOME="$DATA/data" \
+    XDG_CACHE_HOME="$DATA/cache" \
+    XDG_RUNTIME_DIR="$runtime_dir/run" \
+    setsid dbus-run-session -- kwin_wayland --virtual --xwayland --no-lockscreen \
     --socket "wl-todo-verify-$RUN" --width "${TODO_VERIFY_WIDTH:-900}" --height "${TODO_VERIFY_HEIGHT:-700}" \
     --exit-with-session "$DATA/session.sh" >"$DATA/kwin.log" 2>&1 &
   echo "KWIN_PID=$!" >>"$STATE"
@@ -125,7 +148,7 @@ cmd_input() { load_session; python3 "$HERE/xinput.py" "$@"; sleep 0.3; }
 cmd_shot() {
   [[ -n ${1:-} ]] || die "usage: verify.sh shot NAME"
   load_session
-  WAYLAND_DISPLAY=$NESTED_WAYLAND DBUS_SESSION_BUS_ADDRESS=$NESTED_DBUS \
+  WAYLAND_DISPLAY=$NESTED_WAYLAND DBUS_SESSION_BUS_ADDRESS=$NESTED_DBUS XDG_RUNTIME_DIR="$RUNTIME_DIR/run" \
     spectacle -b -n -f -o "$EVIDENCE/$1.png" >/dev/null 2>&1
   [[ -s $EVIDENCE/$1.png ]] || die "screenshot failed"
   echo "$EVIDENCE/$1.png"
@@ -164,14 +187,14 @@ cmd_down() {
     pgrep -g "$pid" >/dev/null && kill -KILL -- "-$pid" 2>/dev/null || true
   done
   for _ in $(seq 20); do group_alive || break; sleep 0.1; done
-  rm -rf "$DATA"
+  rm -rf "$DATA" "${RUNTIME_DIR:-}"
   echo "down: run '$RUN' stopped; evidence kept in $EVIDENCE"
 }
 
 case ${1:-} in
   up) shift; cmd_up "$@" ;;
   doctor) cmd_doctor ;;
-  key | type | click | windows) cmd_input "$@" ;;
+  key | type | click | rclick | windows) cmd_input "$@" ;;
   shot) shift; cmd_shot "$@" ;;
   tasks) cmd_tasks ;;
   sql) shift; cmd_sql "$@" ;;
