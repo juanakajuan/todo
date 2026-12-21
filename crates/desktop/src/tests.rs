@@ -1,6 +1,6 @@
 use chrono::{NaiveDate, NaiveTime};
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext, px};
-use todo_core::{Due, INBOX, List, ListId, Repeat, Schedule, Task};
+use todo_core::{Due, INBOX, List, ListId, Priority, Repeat, Schedule, Task};
 use todo_store::Store;
 use uuid::Uuid;
 
@@ -231,7 +231,7 @@ fn list(app: &Entity<TodoApp>, cx: &mut VisualTestContext, name: &str) -> List {
 }
 
 fn current(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> View {
-    app.read_with(cx, |app, _| app.current)
+    app.read_with(cx, |app, _| app.current.clone())
 }
 
 fn sidebar(app: &Entity<TodoApp>, cx: &mut VisualTestContext) -> Vec<String> {
@@ -244,7 +244,7 @@ fn create_list(app: &Entity<TodoApp>, cx: &mut VisualTestContext, name: &str) {
     cx.simulate_keystrokes("secondary-shift-n");
     cx.simulate_input(name);
     cx.simulate_keystrokes("enter escape");
-    let shown = app.read_with(cx, |app, _| app.title(app.current).to_owned());
+    let shown = app.read_with(cx, |app, _| app.title(&app.current));
     assert_eq!(shown, name);
 }
 
@@ -872,22 +872,26 @@ fn a_task_row_names_its_list_in_today_and_in_another_lists_view() {
     use crate::{home, list_label};
     let list = View::List;
     let lists = [List::new("Work")];
-    assert_eq!(list_label(INBOX, list(INBOX)), None, "same list: redundant");
-    assert_eq!(list_label(lists[0].id, list(lists[0].id)), None);
-    assert_eq!(list_label(lists[0].id, list(INBOX)), Some(lists[0].id));
-    assert_eq!(list_label(INBOX, list(lists[0].id)), Some(INBOX));
+    assert_eq!(
+        list_label(INBOX, &list(INBOX)),
+        None,
+        "same list: redundant"
+    );
+    assert_eq!(list_label(lists[0].id, &list(lists[0].id)), None);
+    assert_eq!(list_label(lists[0].id, &list(INBOX)), Some(lists[0].id));
+    assert_eq!(list_label(INBOX, &list(lists[0].id)), Some(INBOX));
     let gone = home(ListId(Uuid::new_v4()), &lists);
     assert_eq!(
-        list_label(gone, list(lists[0].id)),
+        list_label(gone, &list(lists[0].id)),
         Some(INBOX),
         "missing list reads as Inbox"
     );
     assert_eq!(
-        list_label(INBOX, View::Today),
+        list_label(INBOX, &View::Today),
         Some(INBOX),
         "Today names every list"
     );
-    assert_eq!(list_label(lists[0].id, View::Today), Some(lists[0].id));
+    assert_eq!(list_label(lists[0].id, &View::Today), Some(lists[0].id));
 }
 
 fn bounds(cx: &mut VisualTestContext, name: &'static str) -> gpui::Bounds<gpui::Pixels> {
@@ -1380,7 +1384,7 @@ fn display_options_are_per_view_and_survive_a_relaunch(cx: &mut TestAppContext) 
         click_drawn(cx, "display-sort-title");
         cx.simulate_keystrokes("escape secondary-1");
         let today = app.read_with(cx, |app, _| app.display);
-        assert_eq!(today, Display::default_for(View::Today));
+        assert_eq!(today, Display::default_for(&View::Today));
         let snapshot = app.read_with(cx, |app, _| app.store.lock().unwrap().snapshot().unwrap());
         assert!(
             snapshot.tasks.is_empty() && snapshot.lists.is_empty(),
@@ -1679,4 +1683,292 @@ fn opening_the_view_menu_closes_the_display_menu(cx: &mut TestAppContext) {
     cx.dispatch_action(crate::OpenMenu);
     assert!(!display_open(&app, cx));
     assert_eq!(menu(&app, cx), Some(crate::Menu::Items));
+}
+
+#[gpui::test]
+fn number_keys_set_task_priority_and_priority_sort_orders_highest_first(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["low", "high", "none"]);
+    cx.simulate_keystrokes("j 1");
+    assert_eq!(task(&app, cx, "high").priority, Priority::High);
+    cx.simulate_keystrokes("j 3");
+    assert_eq!(task(&app, cx, "low").priority, Priority::Low);
+    cx.simulate_keystrokes("j 2");
+    assert_eq!(task(&app, cx, "none").priority, Priority::Medium);
+    cx.simulate_keystrokes("4");
+    assert_eq!(task(&app, cx, "none").priority, Priority::None);
+
+    click_drawn(cx, "display");
+    click_drawn(cx, "display-sort-priority");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(titles(&app, cx), ["high", "low", "none"]);
+}
+
+#[gpui::test]
+fn l_edits_task_labels_and_escape_cancels(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["errand"]);
+    cx.simulate_keystrokes("j l");
+    cx.simulate_input("@home, quick");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(task(&app, cx, "errand").labels, ["home", "quick"]);
+
+    cx.simulate_keystrokes("l");
+    cx.simulate_input(" ignored");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(task(&app, cx, "errand").labels, ["home", "quick"]);
+}
+
+#[gpui::test]
+fn m_moves_the_selected_task_to_another_list(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    create_list(&app, cx, "Chores");
+    let chores = list(&app, cx, "Chores").id;
+    cx.simulate_keystrokes("secondary-2");
+    seed(&app, cx, &["vacuum"]);
+    cx.simulate_keystrokes("j m j enter");
+    assert_eq!(task(&app, cx, "vacuum").list_id, chores);
+    assert!(titles(&app, cx).is_empty());
+}
+
+#[gpui::test]
+fn quick_add_extracts_due_priority_labels_and_list(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    create_list(&app, cx, "Chores");
+    let chores = list(&app, cx, "Chores").id;
+    cx.simulate_keystrokes("secondary-2");
+    add_task(cx, "Wash sheets every fri at 5pm #Chores @home p2");
+    let added = task(&app, cx, "Wash sheets");
+    assert_eq!(added.list_id, chores);
+    assert_eq!(added.priority, Priority::Medium);
+    assert_eq!(added.labels, ["home"]);
+    assert_eq!(added.due, Some(date(2026, 12, 11)));
+    assert_eq!(added.due_time, NaiveTime::from_hms_opt(17, 0, 0));
+    assert!(added.repeat.is_some());
+}
+
+#[gpui::test]
+fn upcoming_shows_all_scheduled_tasks_grouped_by_date(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    let mut late = Task::new(INBOX, "late");
+    late.due = Some(date(2026, 12, 3));
+    let mut today_task = Task::new(INBOX, "today");
+    today_task.due = Some(date(2026, 12, 5));
+    let mut next_week = Task::new(INBOX, "next week");
+    next_week.due = Some(date(2026, 12, 12));
+    let undated = Task::new(INBOX, "undated");
+    app.update(cx, |app, cx| {
+        app.save_all(vec![late, today_task, next_week, undated], Vec::new(), cx);
+    });
+
+    cx.simulate_keystrokes("secondary-u");
+    assert_eq!(current(&app, cx), View::Upcoming);
+    assert_eq!(titles(&app, cx), ["late", "today", "next week"]);
+    app.read_with(cx, |app, _| {
+        assert_eq!(
+            app.headings,
+            [
+                (0, Heading::Due(DueGroup::Overdue)),
+                (1, Heading::Date(date(2026, 12, 5))),
+                (2, Heading::Date(date(2026, 12, 12))),
+            ]
+        );
+    });
+}
+
+#[gpui::test]
+fn labels_view_filters_tasks_and_attaches_the_label_on_add(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    add_task(cx, "call dentist @phone");
+    add_task(cx, "buy milk");
+
+    cx.simulate_keystrokes("secondary-l");
+    assert_eq!(current(&app, cx), View::Labels);
+    app.read_with(cx, |app, _| {
+        assert_eq!(app.label_counts(), [("phone".to_owned(), 1)]);
+    });
+
+    app.update(cx, |app, cx| app.switch_to(View::Label("phone".into()), cx));
+    assert_eq!(titles(&app, cx), ["call dentist"]);
+    add_task(cx, "call mom");
+    assert_eq!(task(&app, cx, "call mom").labels, ["phone"]);
+    assert_eq!(titles(&app, cx), ["call dentist", "call mom"]);
+}
+
+#[gpui::test]
+fn favorite_and_nested_lists_order_under_their_parent_and_promote_on_delete(
+    cx: &mut TestAppContext,
+) {
+    let (app, cx) = launch(cx);
+    create_list(&app, cx, "Personal");
+    let personal = list(&app, cx, "Personal").id;
+    create_list(&app, cx, "Bills");
+    let bills = list(&app, cx, "Bills").id;
+
+    menu_click(cx, "menu-favorite");
+    assert!(list(&app, cx, "Bills").favorite);
+
+    menu_click(cx, "menu-nest");
+    cx.simulate_keystrokes("j enter");
+    assert_eq!(list(&app, cx, "Bills").parent_id, Some(personal));
+    assert_eq!(sidebar(&app, cx), ["Today", "Inbox", "Personal", "Bills"]);
+
+    cx.simulate_keystrokes("secondary-3 secondary-shift-backspace enter");
+    assert_eq!(list(&app, cx, "Bills").parent_id, None);
+    assert_eq!(list(&app, cx, "Bills").id, bills);
+}
+
+#[gpui::test]
+fn search_jumps_to_views_and_tasks(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    create_list(&app, cx, "Chores");
+    let chores = list(&app, cx, "Chores").id;
+    add_task(cx, "Wash sheets");
+    cx.simulate_keystrokes("escape secondary-1");
+    assert_eq!(current(&app, cx), View::Today);
+
+    cx.simulate_keystrokes("secondary-k");
+    cx.simulate_input("wash");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(current(&app, cx), View::List(chores));
+    assert_eq!(selected_title(&app, cx).as_deref(), Some("Wash sheets"));
+
+    cx.simulate_keystrokes("/");
+    cx.simulate_input("upcoming");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(current(&app, cx), View::Upcoming);
+}
+
+#[gpui::test]
+fn undo_restores_completed_and_deleted_tasks(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["milk"]);
+
+    cx.simulate_keystrokes("j space");
+    assert!(task(&app, cx, "milk").done);
+    cx.simulate_keystrokes("secondary-z");
+    assert!(!task(&app, cx, "milk").done);
+
+    cx.simulate_keystrokes("j backspace");
+    assert!(task(&app, cx, "milk").deleted);
+    cx.simulate_keystrokes("secondary-z");
+    assert!(!task(&app, cx, "milk").deleted);
+    assert_eq!(titles(&app, cx), ["milk"]);
+}
+
+#[gpui::test]
+fn custom_list_order_moves_siblings_and_persists_new_lists_at_end(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    create_list(&app, cx, "Alpha");
+    create_list(&app, cx, "Beta");
+    create_list(&app, cx, "Gamma");
+    assert_eq!(
+        sidebar(&app, cx),
+        ["Today", "Inbox", "Alpha", "Beta", "Gamma"]
+    );
+
+    cx.simulate_keystrokes("secondary-shift-up");
+    assert_eq!(
+        sidebar(&app, cx),
+        ["Today", "Inbox", "Alpha", "Gamma", "Beta"]
+    );
+    cx.simulate_keystrokes("secondary-shift-up");
+    assert_eq!(
+        sidebar(&app, cx),
+        ["Today", "Inbox", "Gamma", "Alpha", "Beta"]
+    );
+    cx.simulate_keystrokes("secondary-shift-down");
+    assert_eq!(
+        sidebar(&app, cx),
+        ["Today", "Inbox", "Alpha", "Gamma", "Beta"]
+    );
+
+    let beta = list(&app, cx, "Beta").id;
+    let alpha = list(&app, cx, "Alpha").id;
+    app.update(cx, |app, cx| app.reorder_list_onto(beta, alpha, cx));
+    assert_eq!(
+        sidebar(&app, cx),
+        ["Today", "Inbox", "Beta", "Alpha", "Gamma"]
+    );
+
+    create_list(&app, cx, "Aardvark");
+    assert_eq!(
+        sidebar(&app, cx),
+        ["Today", "Inbox", "Beta", "Alpha", "Gamma", "Aardvark"]
+    );
+}
+
+#[gpui::test]
+fn quick_date_presets_and_reschedule_overdue_update_dates_and_support_undo(
+    cx: &mut TestAppContext,
+) {
+    let (app, cx) = launch(cx);
+    cx.simulate_keystrokes("secondary-2");
+    seed(&app, cx, &["report"]);
+
+    cx.simulate_keystrokes("j d");
+    click_drawn(cx, "due-preset-tomorrow");
+    assert_eq!(task(&app, cx, "report").due, Some(date(2026, 12, 6)));
+
+    cx.simulate_keystrokes("d");
+    click_drawn(cx, "due-preset-next-week");
+    assert_eq!(task(&app, cx, "report").due, Some(date(2026, 12, 7)));
+
+    cx.simulate_keystrokes("d");
+    click_drawn(cx, "due-preset-clear");
+    assert_eq!(task(&app, cx, "report").due, None);
+
+    let mut overdue = Task::new(INBOX, "late bill");
+    overdue.set_schedule(Some(Schedule {
+        due: Due::at(
+            date(2026, 12, 2),
+            NaiveTime::from_hms_opt(17, 0, 0).unwrap(),
+        ),
+        repeat: Some(todo_core::Repeat::Days(7)),
+    }));
+    app.update(cx, |app, cx| app.save(overdue, cx));
+
+    cx.simulate_keystrokes("secondary-1");
+    click_drawn(cx, "reschedule-overdue");
+    let moved = task(&app, cx, "late bill");
+    assert_eq!(moved.due, Some(date(2026, 12, 5)));
+    assert_eq!(moved.due_time, NaiveTime::from_hms_opt(17, 0, 0));
+    assert_eq!(moved.repeat, Some(todo_core::Repeat::Days(7)));
+
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(task(&app, cx, "late bill").due, Some(date(2026, 12, 2)));
+}
+
+#[gpui::test]
+fn task_hover_actions_and_context_menu_set_priority_and_delete(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    seed(&app, cx, &["call bank"]);
+    cx.simulate_keystrokes("j");
+    click_drawn(cx, "task-act-more-0");
+    assert!(app.read_with(cx, |app, _| matches!(
+        app.mode,
+        crate::Mode::TaskMenu { .. }
+    )));
+    assert!(drawn(cx, "task-menu-panel"));
+
+    click_drawn(cx, "task-menu-p1");
+    assert_eq!(task(&app, cx, "call bank").priority, Priority::High);
+    assert!(app.read_with(cx, |app, _| matches!(app.mode, crate::Mode::Browsing)));
+
+    click_drawn(cx, "task-act-more-0");
+    click_drawn(cx, "task-menu-delete");
+    assert!(task(&app, cx, "call bank").deleted);
+    assert!(app.read_with(cx, |app, _| matches!(app.mode, crate::Mode::Browsing)));
+}
+
+#[gpui::test]
+fn question_mark_toggles_the_shortcuts_cheat_sheet(cx: &mut TestAppContext) {
+    let (app, cx) = launch(cx);
+    assert!(app.read_with(cx, |app, _| matches!(app.mode, crate::Mode::Browsing)));
+    cx.simulate_keystrokes("?");
+    assert!(app.read_with(cx, |app, _| matches!(app.mode, crate::Mode::Shortcuts)));
+    assert!(drawn(cx, "shortcuts-modal"));
+    cx.simulate_keystrokes("escape");
+    assert!(app.read_with(cx, |app, _| matches!(app.mode, crate::Mode::Browsing)));
+    assert_eq!(current(&app, cx), INBOX_VIEW);
 }

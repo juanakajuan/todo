@@ -32,7 +32,9 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - Each type's `merge` is commutative: equal timestamps break ties on a total order (`tiebreak_key`).
 - `INBOX` is a built-in virtual list. It is never stored as a `List`, never renamed and never deleted.
 - A task's due is two wire fields: `due` (a date) and `due_time` (an optional `NaiveTime`, `#[serde(default)]` so older rows parse). Read and write them together through `Task::due_at` and `Task::set_due`, which use `Due`. `Due` sorts by date, then timed before untimed, then time.
-- `repeat` is an optional `Repeat` (`#[serde(default)]`): every N days, weekly on a set of weekdays, or monthly on a day (shorter months use their last day). On the wire it is one canonical string (`days:2`, `weekly:mon,thu`, `monthly:31`), and the merge tiebreak compares that string last. It needs a due date: `set_due(None)` clears it. `Task::schedule` and `Task::set_schedule` read and write due and repeat together.
+- `repeat` is an optional `Repeat` (`#[serde(default)]`): every N days, weekly on a set of weekdays, or monthly on one or more days (`MonthlyDays`, shorter months use their last day). On the wire it is one canonical string (`days:2`, `weekly:mon,thu`, `monthly:31`, `monthly:15,28`), and the merge tiebreak compares that string. It needs a due date: `set_due(None)` clears it. `Task::schedule` and `Task::set_schedule` read and write due and repeat together.
+- `labels` is a normalized `Vec<String>` (`#[serde(default)]`) on `Task`, sorted by UTF-8 bytes and compared last in `tiebreak_key`.
+- `List` has optional `parent_id: Option<ListId>` (one-level nesting), `favorite: bool`, and `order: i32`, all `#[serde(default)]` and included in `List::tiebreak_key`.
 - `created_at` is an optional timestamp (`#[serde(default)]`), set by `Task::new`, for the "date added" sort. Older rows have none and sort as the oldest. The merge tiebreak compares it last.
 - `Task::complete` checks a task off. A repeating task stays undone and its due date moves to the next occurrence after both today and the old date, keeping its time. So an overdue chore counts from today, and one checked off early still moves forward. The notification ledger keys on (task id, due), so each occurrence re-arms.
 
@@ -71,8 +73,8 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - The task list and the sidebar's lists each scroll in an `overflow_y_scroll` container with a `ScrollHandle` (`task_scroll`, `sidebar_scroll`). Keyboard selection, adding a task and `Space` call `scroll_to_item`, so the selected task, or the open add input, stays in view. GPUI's `div` draws no scrollbar, so `scrollbar` overlays a thumb whose geometry comes from the pure `thumb` function.
 
 **Toolbar**
-- A bar across the top of the window: the sidebar toggle (`secondary-\`), then back (`secondary-[`) and forward (`secondary-]`). A button with nothing to go to is dim and does nothing.
-- The `…` button at the far right, after the Display button, opens the view menu (`Mode::Menu`, drawn by `render_menu` over a backdrop). Opening it closes the Display menu. Settings has no `…` button. For a stored list it has "Rename, icon and colour" (the rename input) and "Delete list…". Every view has "Sync now" (`Hub::sync_now`, dim when local-only) and "Delete completed tasks" (tombstones the done tasks that belong to the view, also those that Show completed hides; dim with none). Each item shows its key, read from the keymap. A click outside or Escape closes it.
+- A bar across the top of the window: the sidebar toggle (`secondary-\`), back (`secondary-[`), forward (`secondary-]`), and search (`secondary-k` or `/`). A button with nothing to go to is dim and does nothing.
+- The `…` button at the far right, after the Display button, opens the view menu (`Mode::Menu`, drawn by `render_menu` over a backdrop). Opening it closes the Display menu. Settings and Labels overview have no `…` button. For a stored list it has "Rename, icon and colour" (the rename input), "Add/Remove from favorites", "Nest under list…" (one-level parent picker), "Move up"/"Move down" (custom sibling order, also `secondary-shift-up`/`down` and sidebar drag-and-drop), and "Delete list…" (promotes children to top level). Every view has "Sync now" (`Hub::sync_now`, dim when local-only), "Delete completed tasks" (tombstones the done tasks that belong to the view, also those that Show completed hides; dim with none), and "Keyboard shortcuts" (`?`). Each item shows its key, read from the keymap. A click outside or Escape closes it.
 - Delete list asks first, from the menu and from `secondary-shift-backspace`: the menu shows `Menu::ConfirmDelete`. Enter or Delete confirms; Escape, Cancel or a click outside keeps the list.
 - The hidden state is the store setting `sidebar_hidden`, so it survives a relaunch and stays on this device.
 - `TodoApp::history` (`history.rs`) records the views shown, per window and unsynced. `switch_to` records a visit; back and forward use `show`, which does not. `refresh` drops lists that no longer exist from the history.
@@ -80,8 +82,8 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 
 **Display** (`display.rs`)
 - `Display { sort, group, show_completed }` is per view and per device: the store setting `display:today` or `display:<list id>`, as `sort=due;group=none;completed=1`. A bad field keeps the view's default. It never syncs.
-- Sorts: Smart (the default and the old order: done, undated last, due, title), Due date, Title (case ignored), Date added. Each ends on the task id.
-- Groups: Today offers None or List (Inbox, then sidebar order); a list offers None or Due date (Overdue, Today, Tomorrow, Later, No date, Completed).
+- Sorts: Smart (the default and the old order: done, undated last, due, title), Due date, Priority (High to None), Title (case ignored), Date added. Each ends on the task id.
+- Groups: Today offers None or List (Inbox, then sidebar order); Upcoming defaults to Day (Overdue, each calendar date, Completed) and also offers List or None; a label view offers None, List or Due date; a list offers None or Due date (Overdue, Today, Tomorrow, Later, No date, Completed).
 - Show completed is on by default in a list and off in Today. In Today it adds done tasks due up to today and last changed today.
 - `display::arrange` is pure and returns `Section`s. `TodoApp` flattens them into `tasks`, and `headings` holds each group's first index. A heading is drawn inside its first row's child, so `scroll_to_item` indexes stay one per task.
 
@@ -92,7 +94,7 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - `TodoApp::render` calls `window.set_rem_size(zoom.rem_size())`. Every size in the UI is in rems, written with `zoom::rem(px_at_100)`, so that one value scales it all. Do not add `px(...)` sizes to the UI; only 1px lines and the window size stay in pixels. The scrollbar's minimum thumb and the input's caret follow the rem size too.
 
 **Lists and Today**
-- The sidebar shows Today, Inbox, then the live lists by name. `TodoApp::current` is a `View` (`Today`, `List(ListId)` or `Settings`) and decides where new tasks go.
+- The sidebar shows Today, Inbox, Upcoming (`secondary-u`), Labels (`secondary-l`), an optional Favorites section, then live lists in tree order (top-level lists with collapsible sub-lists), each with right-aligned active task counts. `TodoApp::current` is a `View` (`Today`, `Upcoming`, `Labels`, `Label(tag)`, `List(ListId)` or `Settings`) and decides where new tasks go.
 - Today is virtual, like `INBOX`, and the launch view. It shows live, undone tasks due today or earlier from every list (`notify::is_due`, the same rule as the tray count). A task added there goes to Inbox, due today. Its calendar icon shows the day number, in `danger` while a task is overdue. The view reloads on `HubEvent::Tick` (the 60s notify tick), so it rolls over at midnight.
 - A live task whose list is missing shows in Inbox.
 - A list has an optional emoji and a palette colour (`ListColor`, colours in `theme::list_color`). `list_name.rs` parses and formats the one text form, `[emoji] name [#colour]`, for example `🧺 Chores #blue`. The emoji is the leading token when it has no ASCII or alphanumeric character. A bare `#` means no colour.
@@ -102,9 +104,9 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 - `Mode::AddingList` and `Mode::RenamingList` drive the sidebar inputs.
 
 **Due dates**
-- A due is a date with an optional time of day. `d` on the selected task opens an inline input.
+- A due is a date with an optional time of day. `d` on the selected task (or clicking its due badge / hover calendar button) opens an inline input with quick presets (`Today`, `Tomorrow`, `Next week`, `Clear`). Overdue headers and Today show a one-click Reschedule button that moves overdue tasks to today while keeping any time and repeat (undoable via `secondary-z`).
 - `due.rs` parses `today`, `tmr`, weekdays, `+3`, `2w`, `12/24` and `2026-12-24`, each with an optional time after it (`1pm`, `9:30 am`, `13:00`). A time alone means today. An empty entry clears the date. An invalid entry stays open, with the error shown in `danger`.
-- A leading `every` rule repeats the task: `every day`, `every 2 days`, `every mon,thu`, `every week`, `every month` or `every 15th`. A date after the rule sets the first occurrence; without one it is the first match from today, and `week` and `month` repeat on that day. The input opens with the repeat written out (`every 2 days 2026-12-08`), so Enter keeps it. A repeating row shows a repeat icon in `success`. `space` calls `Task::complete`.
+- A leading `every` rule repeats the task: `every day`, `every 2 days`, `every 2 weeks`, `every other day/week/<weekday>`, `every mon,thu`, `every week`, `every month`, `every 15th`, `every 10`, or `every 15th, 28th`, with an optional `[at] <time>` suffix (`every fri at 5pm`). A date after the rule sets the first occurrence; without one it is the first match from today, and `week` and `month` repeat on that day. The input opens with the repeat written out (`every 2 days 2026-12-08`), so Enter keeps it. A repeating row shows a repeat icon in `success`. `space` calls `Task::complete`.
 - Each row shows a label at the right: overdue in `danger`, today in the accent, later dates muted. A timed task shows `1 PM` today and `Tue 1 PM` later, and is overdue once its time passes. The hub emits `HubEvent::Tick` every 60s, so the view redraws when that happens.
 - By default tasks sort by (done, undated last, due, title), with `Due`'s order inside a day. The Display menu changes this per view. `TodoApp::now` is the injectable clock.
 
@@ -124,8 +126,9 @@ A personal todo app with three parts: a Rust desktop app built on GPUI, a native
 
 **Keys**
 - Keys are GPUI actions. `Browsing` bindings fire only in browsing mode.
-- `n` edits the first line of the selected task's notes in place (`Mode::EditingNotes`). Enter or blur saves it, Escape cancels, and later lines of the notes stay.
-- A row shows that first line under the title, muted and on one line. `notes.rs` finds the links: `[text](url)` and bare `http(s)` URLs. A click on a link calls `cx.open_url`.
+- `n` edits the first line of the selected task's notes in place (`Mode::EditingNotes`). `l` edits its labels (`Mode::EditingLabels`), `m` moves it to another list (`Mode::MovingTask`), `1`..`4` set priority (`1` High / P1 through `4` None / P4, coloring the checkbox ring), `?` toggles the keyboard shortcut cheat sheet (`Mode::Shortcuts`), and `secondary-z` undoes the last completion/delete/move/reschedule (with a bottom Undo toast). Task rows also expose hover quick-actions (edit, due, move, `…`) and a right-click context menu (`Mode::TaskMenu`).
+- `quick_add.rs` parses inline `p1`..`p4`, `@label`, `#list`, and trailing due/repeat phrases when adding a task, showing live preview chips under the input. `search.rs` drives the `secondary-k` / `/` quick-search palette across views, lists, labels and tasks.
+- A row shows clickable `[text](url)` and bare `http(s)` links in both its title and first line of notes (`notes.rs`). A click on a link calls `cx.open_url`.
 - `secondary-1` to `9` select the Nth sidebar entry (1 is Today, 2 is Inbox). `secondary-shift-n` focuses the new-list input. `secondary-r` (or a double-click) renames the current list. `secondary-shift-backspace` asks, then deletes the list and its tasks.
 
 **Tests**

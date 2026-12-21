@@ -2,9 +2,9 @@
 //! them. The options are per view and per device: they live in the store's local `settings`
 //! table, never in a `Snapshot`.
 
-use std::cmp::Ordering;
+use std::cmp::{Ordering, Reverse};
 
-use chrono::{Days, Local, NaiveDate};
+use chrono::{Datelike, Days, Local, NaiveDate};
 use todo_core::{INBOX, List, ListId, Task};
 
 use crate::{View, home, notify};
@@ -16,6 +16,8 @@ pub enum Sort {
     Smart,
     /// By due, undated last, then by title. Done tasks are not set apart.
     Due,
+    /// Highest priority first (`High` -> `Medium` -> `Low` -> `None`), then due, then title.
+    Priority,
     /// By title, ignoring case.
     Title,
     /// Oldest first. Tasks made before `Task::created_at` existed count as the oldest.
@@ -23,12 +25,19 @@ pub enum Sort {
 }
 
 impl Sort {
-    pub const ALL: [Sort; 4] = [Sort::Smart, Sort::Due, Sort::Title, Sort::Added];
+    pub const ALL: [Sort; 5] = [
+        Sort::Smart,
+        Sort::Due,
+        Sort::Priority,
+        Sort::Title,
+        Sort::Added,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Sort::Smart => "Smart",
             Sort::Due => "Due date",
+            Sort::Priority => "Priority",
             Sort::Title => "Title",
             Sort::Added => "Date added",
         }
@@ -38,6 +47,7 @@ impl Sort {
         match self {
             Sort::Smart => "smart",
             Sort::Due => "due",
+            Sort::Priority => "priority",
             Sort::Title => "title",
             Sort::Added => "added",
         }
@@ -56,6 +66,12 @@ impl Sort {
                 b.due_at(),
                 &b.title,
             )),
+            Sort::Priority => (Reverse(a.priority), a.due.is_none(), a.due_at(), &a.title).cmp(&(
+                Reverse(b.priority),
+                b.due.is_none(),
+                b.due_at(),
+                &b.title,
+            )),
             Sort::Title => {
                 (a.title.to_lowercase(), &a.title).cmp(&(b.title.to_lowercase(), &b.title))
             }
@@ -69,19 +85,22 @@ impl Sort {
 pub enum Group {
     #[default]
     None,
-    /// By home list: Inbox, then the lists in sidebar order. Today only.
+    /// By home list: Inbox, then the lists in sidebar order.
     List,
-    /// Overdue, Today, Tomorrow, Later, No date, then Completed. List views only.
+    /// Overdue, Today, Tomorrow, Later, No date, then Completed.
     Due,
+    /// Overdue, then one section per scheduled calendar date, then Completed. Upcoming only.
+    Date,
 }
 
 impl Group {
-    /// The choices `view` offers. A list view has one list, and Today has only dues up to
-    /// today, so each offers the grouping that splits it.
-    pub fn choices(view: View) -> [Group; 2] {
+    /// The choices `view` offers.
+    pub fn choices(view: &View) -> &'static [Group] {
         match view {
-            View::Today => [Group::None, Group::List],
-            View::List(_) | View::Settings => [Group::None, Group::Due],
+            View::Today => &[Group::None, Group::List],
+            View::Upcoming => &[Group::Date, Group::List, Group::None],
+            View::Label(_) => &[Group::None, Group::List, Group::Due],
+            View::List(_) | View::Labels | View::Settings => &[Group::None, Group::Due],
         }
     }
 
@@ -90,6 +109,7 @@ impl Group {
             Group::None => "None",
             Group::List => "List",
             Group::Due => "Due date",
+            Group::Date => "Day",
         }
     }
 
@@ -98,6 +118,7 @@ impl Group {
             Group::None => "none",
             Group::List => "list",
             Group::Due => "due",
+            Group::Date => "date",
         }
     }
 }
@@ -110,19 +131,35 @@ pub struct Display {
 }
 
 impl Display {
-    /// What each view showed before this menu: Today hides done tasks, a list shows them.
-    pub fn default_for(view: View) -> Self {
-        Self {
-            sort: Sort::Smart,
-            group: Group::None,
-            show_completed: !matches!(view, View::Today),
+    /// Default options per view: Today and Label hide completed; Upcoming groups by day and hides
+    /// completed; a list shows completed.
+    pub fn default_for(view: &View) -> Self {
+        match view {
+            View::Today | View::Label(_) => Self {
+                sort: Sort::Smart,
+                group: Group::None,
+                show_completed: false,
+            },
+            View::Upcoming => Self {
+                sort: Sort::Smart,
+                group: Group::Date,
+                show_completed: false,
+            },
+            View::List(_) | View::Labels | View::Settings => Self {
+                sort: Sort::Smart,
+                group: Group::None,
+                show_completed: true,
+            },
         }
     }
 
     /// The `Store::setting` key that holds `view`'s options.
-    pub fn key(view: View) -> String {
+    pub fn key(view: &View) -> String {
         match view {
             View::Today => "display:today".into(),
+            View::Upcoming => "display:upcoming".into(),
+            View::Labels => "display:labels".into(),
+            View::Label(tag) => format!("display:label:{tag}"),
             View::List(id) => format!("display:{}", id.0),
             View::Settings => "display:settings".into(),
         }
@@ -140,7 +177,7 @@ impl Display {
 
     /// Reads the stored form. A missing, unknown or out-of-place field keeps `view`'s
     /// default, so a bad row never hides tasks for good.
-    pub fn decode(view: View, text: &str) -> Self {
+    pub fn decode(view: &View, text: &str) -> Self {
         let mut display = Self::default_for(view);
         for (key, value) in text.split(';').filter_map(|f| f.split_once('=')) {
             match key {
@@ -150,9 +187,7 @@ impl Display {
                     }
                 }
                 "group" => {
-                    if let Some(group) =
-                        Group::choices(view).into_iter().find(|g| g.name() == value)
-                    {
+                    if let Some(&group) = Group::choices(view).iter().find(|g| g.name() == value) {
                         display.group = group;
                     }
                 }
@@ -208,6 +243,7 @@ impl DueGroup {
 pub enum Heading {
     List(ListId),
     Due(DueGroup),
+    Date(NaiveDate),
 }
 
 /// Rows under one heading. With `Group::None` there is one section, with no heading.
@@ -217,14 +253,14 @@ pub struct Section {
     pub tasks: Vec<Task>,
 }
 
-/// Whether `task` belongs in `view`. Settings shows no tasks. Today holds live, undone tasks due today or earlier.
-/// With completed tasks shown, it also holds those of them checked off today: done, and
-/// last changed today.
-fn belongs(task: &Task, lists: &[List], view: View, display: Display, today: NaiveDate) -> bool {
+/// Whether `task` belongs in `view`. Settings and Labels show no tasks directly.
+fn belongs(task: &Task, lists: &[List], view: &View, display: Display, today: NaiveDate) -> bool {
     let completed_ok = display.show_completed || !task.done;
     match view {
-        View::Settings => false,
-        View::List(id) => completed_ok && home(task.list_id, lists) == id,
+        View::Settings | View::Labels => false,
+        View::List(id) => completed_ok && home(task.list_id, lists) == *id,
+        View::Upcoming => completed_ok && task.due.is_some(),
+        View::Label(tag) => completed_ok && task.labels.iter().any(|l| l.eq_ignore_ascii_case(tag)),
         View::Today => {
             notify::is_due(task, today)
                 || (display.show_completed
@@ -240,7 +276,7 @@ fn belongs(task: &Task, lists: &[List], view: View, display: Display, today: Nai
 pub fn arrange(
     live: &[Task],
     lists: &[List],
-    view: View,
+    view: &View,
     display: Display,
     today: NaiveDate,
 ) -> Vec<Section> {
@@ -254,12 +290,29 @@ pub fn arrange(
         Group::None => None,
         Group::List => Some(Heading::List(home(t.list_id, lists))),
         Group::Due => Some(Heading::Due(DueGroup::of(t, today))),
+        Group::Date => {
+            if t.done {
+                Some(Heading::Due(DueGroup::Completed))
+            } else if let Some(d) = t.due {
+                if d < today {
+                    Some(Heading::Due(DueGroup::Overdue))
+                } else {
+                    Some(Heading::Date(d))
+                }
+            } else {
+                Some(Heading::Due(DueGroup::NoDate))
+            }
+        }
     };
     let rank = |h: Option<Heading>| match h {
-        None => 0,
-        Some(Heading::Due(g)) => g as usize,
-        Some(Heading::List(id)) if id == INBOX => 0,
-        Some(Heading::List(id)) => 1 + lists.iter().position(|l| l.id == id).unwrap_or(0),
+        None | Some(Heading::Due(DueGroup::Overdue)) => (0u8, 0i64),
+        Some(Heading::Date(d)) => (1, d.num_days_from_ce().into()),
+        Some(Heading::Due(g)) => (2, g as i64),
+        Some(Heading::List(id)) if id == INBOX => (0, 0),
+        Some(Heading::List(id)) => (
+            1,
+            i64::try_from(lists.iter().position(|l| l.id == id).unwrap_or(0)).unwrap_or(0),
+        ),
     };
     tasks.sort_by_key(|t| rank(heading(t)));
     let mut sections: Vec<Section> = Vec::new();
@@ -305,7 +358,7 @@ mod tests {
     }
 
     fn list_view(live: &[Task], display: Display) -> Vec<Section> {
-        arrange(live, &[], View::List(INBOX), display, day(TODAY))
+        arrange(live, &[], &View::List(INBOX), display, day(TODAY))
     }
 
     fn with(sort: Sort, group: Group, show_completed: bool) -> Display {
@@ -330,7 +383,7 @@ mod tests {
             task(INBOX, "a today", Some(TODAY), false),
             timed,
         ];
-        let sections = list_view(&live, Display::default_for(View::List(INBOX)));
+        let sections = list_view(&live, Display::default_for(&View::List(INBOX)));
         assert_eq!(
             titles(&sections),
             [["b timed", "a today", "c later", "undated", "done"]]
@@ -416,7 +469,7 @@ mod tests {
             task(INBOX, "later", Some(TODAY + 1), false),
         ];
         let display = with(Sort::Title, Group::List, false);
-        let sections = arrange(&live, &lists, View::Today, display, day(TODAY));
+        let sections = arrange(&live, &lists, &View::Today, display, day(TODAY));
         let headings: Vec<_> = sections.iter().map(|s| s.heading).collect();
         assert_eq!(headings, [INBOX, a, b].map(|id| Some(Heading::List(id))));
         assert_eq!(
@@ -440,7 +493,7 @@ mod tests {
         let live = [done_today, done_before, task(INBOX, "open", Some(3), false)];
         let view = |show_completed| {
             let display = with(Sort::Smart, Group::None, show_completed);
-            titles(&arrange(&live, &[], View::Today, display, day(TODAY)))
+            titles(&arrange(&live, &[], &View::Today, display, day(TODAY)))
         };
         assert_eq!(view(false), [["open"]]);
         assert_eq!(view(true), [["open", "done today"]]);
@@ -451,11 +504,49 @@ mod tests {
         let list = View::List(INBOX);
         let d = with(Sort::Added, Group::Due, false);
         assert_eq!(d.encode(), "sort=added;group=due;completed=0");
-        assert_eq!(Display::decode(list, &d.encode()), d);
+        assert_eq!(Display::decode(&list, &d.encode()), d);
         assert_eq!(
-            Display::decode(View::Today, "sort=bogus;group=due;completed=maybe"),
-            Display::default_for(View::Today)
+            Display::decode(&View::Today, "sort=bogus;group=due;completed=maybe"),
+            Display::default_for(&View::Today)
         );
-        assert_eq!(Display::decode(list, ""), Display::default_for(list));
+        assert_eq!(Display::decode(&list, ""), Display::default_for(&list));
+    }
+
+    #[test]
+    fn upcoming_groups_overdue_then_each_calendar_date() {
+        let live = [
+            task(INBOX, "undated", None, false),
+            task(INBOX, "later", Some(15), false),
+            task(INBOX, "today", Some(TODAY), false),
+            task(INBOX, "late", Some(8), false),
+            task(INBOX, "done", Some(TODAY), true),
+        ];
+        let sections = arrange(
+            &live,
+            &[],
+            &View::Upcoming,
+            Display::default_for(&View::Upcoming),
+            day(TODAY),
+        );
+        let headings: Vec<_> = sections.iter().map(|s| s.heading).collect();
+        assert_eq!(
+            headings,
+            [
+                Some(Heading::Due(DueGroup::Overdue)),
+                Some(Heading::Date(day(TODAY))),
+                Some(Heading::Date(day(15))),
+            ]
+        );
+        assert_eq!(titles(&sections), [["late"], ["today"], ["later"]]);
+    }
+
+    #[test]
+    fn label_view_filters_by_tag_ignoring_case() {
+        let mut tagged = task(INBOX, "call", None, false);
+        tagged.set_labels(["Phone".into()]);
+        let live = [tagged, task(INBOX, "other", None, false)];
+        let view = View::Label("phone".into());
+        let sections = arrange(&live, &[], &view, Display::default_for(&view), day(TODAY));
+        assert_eq!(titles(&sections), [["call"]]);
     }
 }

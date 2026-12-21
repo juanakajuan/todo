@@ -6,7 +6,7 @@ pub struct History<T> {
     forward: Vec<T>,
 }
 
-impl<T: Copy + PartialEq> History<T> {
+impl<T: Clone + PartialEq> History<T> {
     pub fn new() -> Self {
         Self {
             back: Vec::new(),
@@ -44,11 +44,11 @@ impl<T: Copy + PartialEq> History<T> {
 
     /// Drops every entry `keep` rejects, such as a deleted list, then the repeats that leaves
     /// behind, so each step of back or forward changes the view.
-    pub fn retain(&mut self, current: T, keep: impl Fn(T) -> bool) {
+    pub fn retain(&mut self, current: &T, keep: impl Fn(&T) -> bool) {
         let tidy = |stack: &mut Vec<T>| {
-            stack.retain(|v| keep(*v));
+            stack.retain(|v| keep(v));
             stack.dedup();
-            while stack.last() == Some(&current) {
+            while stack.last() == Some(current) {
                 stack.pop();
             }
         };
@@ -118,7 +118,7 @@ mod tests {
         let (mut history, current) = visited("abacb");
         let current = walk(&mut history, current, "bb").chars().last().unwrap();
         assert_eq!(current, 'a');
-        history.retain(current, |v| v != 'b');
+        history.retain(&current, |v| *v != 'b');
         assert!(!history.can_go_back());
         assert_eq!(walk(&mut history, current, "ff"), "cc");
     }

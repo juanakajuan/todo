@@ -13,13 +13,6 @@ pub struct Theme {
     pub accent: Hsla,
     pub danger: Hsla,
     pub success: Hsla,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "iOS uses it; the desktop has no priority flag or due swipe yet"
-        )
-    )]
     pub warning: Hsla,
 }
 
