@@ -1,7 +1,7 @@
 use std::fmt;
 
 use chrono::{Datelike, Days, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Weekday, WeekdaySet};
-use todo_core::{Due, Repeat, Schedule};
+use todo_core::{Due, MonthlyDays, Repeat, Schedule};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct DueError;
@@ -43,17 +43,30 @@ pub fn parse_due(text: &str, today: NaiveDate) -> Result<Option<Schedule>, DueEr
     };
     let (date, repeat) = match rule {
         None => (date.unwrap_or(today), None),
-        Some(rule) => {
-            let repeat = match rule {
-                Rule::Fixed(repeat) => repeat,
-                Rule::Week => Repeat::Weekly(WeekdaySet::single(date.unwrap_or(today).weekday())),
-                Rule::Month => Repeat::Monthly(date_day(date.unwrap_or(today))),
-            };
-            (
+        Some(rule) => match rule {
+            Rule::Fixed(repeat) => (
                 date.unwrap_or_else(|| repeat.first_on_or_after(today)),
                 Some(repeat),
-            )
-        }
+            ),
+            Rule::Week => {
+                let target = date.unwrap_or(today);
+                let repeat = Repeat::Weekly(WeekdaySet::single(target.weekday()));
+                (target, Some(repeat))
+            }
+            Rule::Month => {
+                let target = date.unwrap_or(today);
+                let repeat = Repeat::Monthly(
+                    MonthlyDays::single(date_day(target)).expect("calendar day fits 1..=31"),
+                );
+                (target, Some(repeat))
+            }
+            Rule::EveryOtherWeekday(wd) => {
+                let first = date.unwrap_or_else(|| {
+                    Repeat::Weekly(WeekdaySet::single(wd)).first_on_or_after(today)
+                });
+                (first, Some(Repeat::Days(14)))
+            }
+        },
     };
     Ok(Some(Schedule {
         due: Due { date, time },
@@ -65,15 +78,45 @@ enum Rule {
     Fixed(Repeat),
     Week,
     Month,
+    EveryOtherWeekday(Weekday),
+}
+
+fn parse_monthly_day(token: &str) -> Option<u8> {
+    let digits = ["st", "nd", "rd", "th"]
+        .iter()
+        .find_map(|suffix| token.strip_suffix(suffix))
+        .unwrap_or(token);
+    digits.parse::<u8>().ok().filter(|d| (1..=31).contains(d))
 }
 
 fn parse_rule<'a>(words: &'a [&'a str]) -> Option<(Rule, &'a [&'a str])> {
     let (&first, rest) = words.split_first()?;
-    if let Ok(n) = first.parse::<u16>() {
-        let (&unit, rest) = rest.split_first()?;
-        return matches!(unit, "day" | "days")
-            .then_some((Rule::Fixed(Repeat::Days(n)), rest))
-            .filter(|_| n >= 1);
+    if first == "other" {
+        let (&next, rest) = rest.split_first()?;
+        return match next {
+            "day" => Some((Rule::Fixed(Repeat::Days(2)), rest)),
+            "week" => Some((Rule::Fixed(Repeat::Days(14)), rest)),
+            other => other
+                .parse::<Weekday>()
+                .ok()
+                .map(|wd| (Rule::EveryOtherWeekday(wd), rest)),
+        };
+    }
+    if let Ok(n) = first.parse::<u16>()
+        && let Some((&unit, after_unit)) = rest.split_first()
+    {
+        match unit {
+            "day" | "days" => {
+                return (n >= 1).then_some((Rule::Fixed(Repeat::Days(n)), after_unit));
+            }
+            "week" | "weeks" => {
+                return (n >= 1)
+                    .then(|| n.checked_mul(7))
+                    .flatten()
+                    .map(|days| (Rule::Fixed(Repeat::Days(days)), after_unit));
+            }
+            _ => {}
+        }
     }
     match first {
         "day" => return Some((Rule::Fixed(Repeat::Days(1)), rest)),
@@ -81,13 +124,21 @@ fn parse_rule<'a>(words: &'a [&'a str]) -> Option<(Rule, &'a [&'a str])> {
         "month" => return Some((Rule::Month, rest)),
         _ => {}
     }
-    if let Some(day) = ["st", "nd", "rd", "th"]
-        .iter()
-        .find_map(|suffix| first.strip_suffix(suffix)?.parse::<u8>().ok())
-    {
-        return (1..=31)
-            .contains(&day)
-            .then_some((Rule::Fixed(Repeat::Monthly(day)), rest));
+    let mut month_days = Vec::new();
+    let mut taken = 0;
+    for word in words {
+        let parts: Vec<&str> = word.split(',').filter(|p| !p.is_empty()).collect();
+        if parts.is_empty() || parts.iter().any(|p| parse_monthly_day(p).is_none()) {
+            break;
+        }
+        for part in parts {
+            month_days.push(parse_monthly_day(part)?);
+        }
+        taken += 1;
+    }
+    if !month_days.is_empty() {
+        return MonthlyDays::from_days(month_days)
+            .map(|days| (Rule::Fixed(Repeat::Monthly(days)), &words[taken..]));
     }
     let mut days = WeekdaySet::EMPTY;
     let mut taken = 0;
@@ -108,6 +159,10 @@ fn date_day(date: NaiveDate) -> u8 {
     u8::try_from(date.day()).expect("a day of the month fits in u8")
 }
 
+fn strip_at<'a>(words: &'a [&'a str]) -> &'a [&'a str] {
+    words.strip_suffix(&["at"]).unwrap_or(words)
+}
+
 fn split_time<'a>(words: &'a [&'a str]) -> (&'a [&'a str], Option<NaiveTime>) {
     let Some((&last, init)) = words.split_last() else {
         return (words, None);
@@ -116,12 +171,12 @@ fn split_time<'a>(words: &'a [&'a str]) -> (&'a [&'a str], Option<NaiveTime>) {
         && let Some((&before, init)) = init.split_last()
     {
         return match parse_time(&format!("{before}{last}")) {
-            Some(time) => (init, Some(time)),
+            Some(time) => (strip_at(init), Some(time)),
             None => (words, None),
         };
     }
     match parse_time(last) {
-        Some(time) => (init, Some(time)),
+        Some(time) => (strip_at(init), Some(time)),
         None => (words, None),
     }
 }
@@ -196,7 +251,10 @@ pub fn edit_text(schedule: Schedule) -> String {
                 .collect();
             format!("every {} ", names.join(","))
         }
-        Some(Repeat::Monthly(day)) => format!("every {} ", ordinal(day)),
+        Some(Repeat::Monthly(days)) => {
+            let names: Vec<String> = days.days().map(ordinal).collect();
+            format!("every {} ", names.join(", "))
+        }
     };
     text.push_str(&due.date.to_string());
     if let Some(time) = due.time {
@@ -484,6 +542,10 @@ mod tests {
         );
     }
 
+    fn monthly(days: &[u8]) -> Repeat {
+        Repeat::Monthly(MonthlyDays::from_days(days.iter().copied()).unwrap())
+    }
+
     #[test]
     fn every_week_and_month_repeat_on_the_first_day() {
         assert_eq!(
@@ -494,21 +556,42 @@ mod tests {
             every("every week tue"),
             Ok((Due::on(d(2026, 12, 8)), on(&[Weekday::Tue])))
         );
-        assert_eq!(
-            every("every month"),
-            Ok((Due::on(today()), Repeat::Monthly(5)))
-        );
+        assert_eq!(every("every month"), Ok((Due::on(today()), monthly(&[5]))));
         assert_eq!(
             every("every month 12/31"),
-            Ok((Due::on(d(2026, 12, 31)), Repeat::Monthly(31)))
+            Ok((Due::on(d(2026, 12, 31)), monthly(&[31])))
         );
         assert_eq!(
             every("every 31st"),
-            Ok((Due::on(d(2026, 12, 31)), Repeat::Monthly(31)))
+            Ok((Due::on(d(2026, 12, 31)), monthly(&[31])))
         );
         assert_eq!(
             every("every 1st"),
-            Ok((Due::on(d(2027, 1, 1)), Repeat::Monthly(1)))
+            Ok((Due::on(d(2027, 1, 1)), monthly(&[1])))
+        );
+        assert_eq!(
+            every("every 10"),
+            Ok((Due::on(d(2026, 12, 10)), monthly(&[10])))
+        );
+        assert_eq!(
+            every("every 15th, 28th"),
+            Ok((Due::on(d(2026, 12, 15)), monthly(&[15, 28])))
+        );
+        assert_eq!(
+            every("every other sun"),
+            Ok((Due::on(d(2026, 12, 6)), Repeat::Days(14)))
+        );
+        assert_eq!(
+            every("every other day"),
+            Ok((Due::on(today()), Repeat::Days(2)))
+        );
+        assert_eq!(
+            every("every 2 weeks"),
+            Ok((Due::on(today()), Repeat::Days(14)))
+        );
+        assert_eq!(
+            every("every fri at 5pm"),
+            Ok((Due::at(d(2026, 12, 11), t(17, 0)), on(&[Weekday::Fri])))
         );
     }
 
@@ -517,11 +600,14 @@ mod tests {
         for bad in [
             "every",
             "every 0 days",
-            "every 2",
-            "every 2 weeks",
+            "every 0 weeks",
+            "every 0",
+            "every 32",
             "every 32nd",
             "every 0th",
             "every year",
+            "every other",
+            "every other nope",
             "every day nope",
             "today every day",
         ] {
@@ -543,16 +629,21 @@ mod tests {
             repeating(Due::on(d(2026, 12, 9)), Repeat::Days(1)),
             repeating(Due::at(d(2026, 12, 9), t(9, 0)), Repeat::Days(14)),
             repeating(Due::on(d(2026, 12, 10)), on(&[Weekday::Sun, Weekday::Thu])),
-            repeating(Due::on(d(2027, 2, 28)), Repeat::Monthly(31)),
-            repeating(Due::on(d(2027, 2, 22)), Repeat::Monthly(22)),
-            repeating(Due::on(d(2027, 2, 12)), Repeat::Monthly(12)),
+            repeating(Due::on(d(2027, 2, 28)), monthly(&[31])),
+            repeating(Due::on(d(2027, 2, 22)), monthly(&[22])),
+            repeating(Due::on(d(2027, 2, 12)), monthly(&[12])),
+            repeating(Due::on(d(2026, 12, 15)), monthly(&[15, 28])),
         ] {
             let text = edit_text(schedule);
             assert_eq!(parse_due(&text, today()), Ok(Some(schedule)), "{text:?}");
         }
         assert_eq!(
-            edit_text(repeating(Due::on(d(2027, 2, 28)), Repeat::Monthly(31))),
+            edit_text(repeating(Due::on(d(2027, 2, 28)), monthly(&[31]))),
             "every 31st 2027-02-28"
+        );
+        assert_eq!(
+            edit_text(repeating(Due::on(d(2026, 12, 15)), monthly(&[15, 28]))),
+            "every 15th, 28th 2026-12-15"
         );
     }
 

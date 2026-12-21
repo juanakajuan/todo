@@ -9,6 +9,8 @@ enum DisplaySort: String, CaseIterable, Identifiable {
     case smart
     /// By due, undated last, then by title. Done tasks are not set apart.
     case due
+    /// Highest priority first, then due, then title.
+    case priority
     /// By title, ignoring case.
     case title
     /// Oldest first. Tasks made before `createdAt` existed count as the oldest.
@@ -20,6 +22,7 @@ enum DisplaySort: String, CaseIterable, Identifiable {
         switch self {
         case .smart: "Smart"
         case .due: "Due Date"
+        case .priority: "Priority"
         case .title: "Title"
         case .added: "Date Added"
         }
@@ -173,6 +176,11 @@ extension DisplaySort {
                     { bytes(a.title, b.title) },
                 ]
             case .due: [{ undatedLast(a, b) }, { bytes(a.title, b.title) }]
+            case .priority: [
+                    { a.priority == b.priority ? nil : a.priority > b.priority },
+                    { undatedLast(a, b) },
+                    { bytes(a.title, b.title) },
+                ]
             case .title: [
                     { bytes(a.title.lowercased(), b.title.lowercased()) },
                     { bytes(a.title, b.title) },

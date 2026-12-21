@@ -24,13 +24,17 @@ enum Weekday: String, CaseIterable, Comparable, Sendable {
 enum Repeat: Hashable, Codable, Sendable {
     case days(Int)
     case weekly(Set<Weekday>)
-    case monthly(Int)
+    case monthlyDays(Set<Int>)
+
+    static func monthly(_ day: Int) -> Repeat {
+        .monthlyDays([day])
+    }
 
     var text: String {
         switch self {
         case .days(let n): "days:\(n)"
         case .weekly(let days): "weekly:" + days.sorted().map(\.rawValue).joined(separator: ",")
-        case .monthly(let day): "monthly:\(day)"
+        case .monthlyDays(let days): "monthly:" + days.sorted().map(String.init).joined(separator: ",")
         }
     }
 
@@ -41,7 +45,10 @@ enum Repeat: Hashable, Codable, Sendable {
         let parsed: Repeat?
         switch parts[0] {
         case "days": parsed = Int(value).flatMap { $0 >= 1 ? .days($0) : nil }
-        case "monthly": parsed = Int(value).flatMap { (1...31).contains($0) ? .monthly($0) : nil }
+        case "monthly":
+            let days = value.split(separator: ",", omittingEmptySubsequences: false)
+                .map { Int($0).flatMap { (1...31).contains($0) ? $0 : nil } }
+            parsed = days.isEmpty || days.contains(nil) ? nil : .monthlyDays(Set(days.compactMap { $0 }))
         case "weekly":
             let days = value.split(separator: ",", omittingEmptySubsequences: false)
                 .map { Weekday(rawValue: String($0)) }
@@ -60,13 +67,15 @@ enum Repeat: Hashable, Codable, Sendable {
         case .weekly(let days):
             return (1...7).lazy.map { day.adding(days: $0, in: calendar) }
                 .first { days.contains(Weekday($0)) } ?? day.adding(days: 7, in: calendar)
-        case .monthly(let dayOfMonth):
+        case .monthlyDays(let days):
+            let sorted = days.sorted()
             let first = CalendarDay(year: day.year, month: day.month, day: 1)
-            let thisMonth = Self.day(dayOfMonth, inMonthOf: first)
-            if thisMonth > day { return thisMonth }
+            if let inThisMonth = sorted.map({ Self.day($0, inMonthOf: first) }).first(where: { $0 > day }) {
+                return inThisMonth
+            }
             let next = CalendarDay(
                 calendar.date(byAdding: .month, value: 1, to: first.date(in: calendar)!)!, in: calendar)
-            return Self.day(dayOfMonth, inMonthOf: next)
+            return Self.day(sorted.first ?? 1, inMonthOf: next)
         }
     }
 
@@ -81,7 +90,8 @@ enum Repeat: Hashable, Codable, Sendable {
         case .days(let n): "Every \(n) Days"
         case .weekly(let days) where days.count == 1: "Weekly on \(days.first!.name)"
         case .weekly(let days): "Weekly on " + days.sorted().map(\.shortName).joined(separator: ", ")
-        case .monthly(let day): "Monthly on Day \(day)"
+        case .monthlyDays(let days) where days.count == 1: "Monthly on Day \(days.first!)"
+        case .monthlyDays(let days): "Monthly on Days " + days.sorted().map(String.init).joined(separator: ", ")
         }
     }
 

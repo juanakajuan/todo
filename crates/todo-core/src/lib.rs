@@ -43,6 +43,9 @@ pub struct Task {
     pub done: bool,
     #[serde(default)]
     pub repeat: Option<Repeat>,
+    /// Tags attached to the task, e.g. `errands`. Stored normalized (trimmed, unique, sorted).
+    #[serde(default)]
+    pub labels: Vec<String>,
     /// When the task was made, for the "date added" sort. Rows from before this field
     /// have none, and sort as the oldest.
     #[serde(default)]
@@ -65,10 +68,17 @@ impl Task {
             priority: Priority::None,
             done: false,
             repeat: None,
+            labels: Vec::new(),
             created_at: Some(now),
             updated_at: now,
             deleted: false,
         }
+    }
+
+    /// Normalizes and stores labels: strips leading `@`, trims whitespace, drops blanks,
+    /// deduplicates case-insensitively and sorts by UTF-8 bytes so sync tiebreaks agree.
+    pub fn set_labels(&mut self, labels: impl IntoIterator<Item = String>) {
+        self.labels = normalize_labels(labels);
     }
 
     pub fn due_at(&self) -> Option<Due> {
@@ -132,8 +142,29 @@ impl Task {
             self.due_time,
             self.repeat.map(|r| r.to_string()),
             self.created_at,
+            &self.labels,
         )
     }
+}
+
+/// Strips leading `@`, trims, drops empty entries, deduplicates ignoring ASCII/Unicode case
+/// (keeping the first spelling), and sorts by UTF-8 bytes.
+pub fn normalize_labels(labels: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut seen = Vec::new();
+    let mut out = Vec::new();
+    for raw in labels {
+        let trimmed = raw.trim().trim_start_matches('@').trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_lowercase();
+        if !seen.contains(&lower) {
+            seen.push(lower);
+            out.push(trimmed.to_owned());
+        }
+    }
+    out.sort();
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,17 +173,47 @@ pub struct Schedule {
     pub repeat: Option<Repeat>,
 }
 
+/// Non-empty set of days of the month (`1..=31`), stored as a bitmask so `Repeat` stays `Copy`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MonthlyDays(u32);
+
+impl MonthlyDays {
+    pub fn single(day: u8) -> Option<Self> {
+        (1..=31).contains(&day).then_some(Self(1u32 << day))
+    }
+
+    pub fn from_days(days: impl IntoIterator<Item = u8>) -> Option<Self> {
+        let mut mask = 0u32;
+        for day in days {
+            if !(1..=31).contains(&day) {
+                return None;
+            }
+            mask |= 1u32 << day;
+        }
+        (mask != 0).then_some(Self(mask))
+    }
+
+    pub fn days(self) -> impl Iterator<Item = u8> {
+        (1u8..=31).filter(move |d| (self.0 & (1u32 << d)) != 0)
+    }
+}
+
 /// How a task repeats. On the wire it is one string (`days:2`, `weekly:mon,thu`,
-/// `monthly:31`), which is also what the merge tiebreak compares, so Swift can match it.
+/// `monthly:31`, `monthly:15,28`), which is also what the merge tiebreak compares,
+/// so Swift can match it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum Repeat {
     Days(u16),
     Weekly(WeekdaySet),
-    Monthly(u8),
+    Monthly(MonthlyDays),
 }
 
 impl Repeat {
+    pub fn monthly(day: u8) -> Option<Self> {
+        MonthlyDays::single(day).map(Self::Monthly)
+    }
+
     pub fn next_after(self, date: NaiveDate) -> NaiveDate {
         match self {
             Repeat::Days(n) => date + Days::new(n.into()),
@@ -160,13 +221,17 @@ impl Repeat {
                 .map(|n| date + Days::new(n))
                 .find(|d| days.contains(d.weekday()))
                 .unwrap_or(date + Days::new(7)),
-            Repeat::Monthly(day) => {
+            Repeat::Monthly(days) => {
                 let first = date - Days::new((date.day() - 1).into());
-                let this_month = clamped_day_in_month(first, day);
-                if this_month > date {
-                    this_month
+                if let Some(in_this_month) = days
+                    .days()
+                    .map(|d| clamped_day_in_month(first, d))
+                    .find(|d| *d > date)
+                {
+                    in_this_month
                 } else {
-                    clamped_day_in_month(first + Months::new(1), day)
+                    let first_day = days.days().next().unwrap_or(1);
+                    clamped_day_in_month(first + Months::new(1), first_day)
                 }
             }
         }
@@ -209,7 +274,10 @@ impl fmt::Display for Repeat {
                     .collect();
                 write!(f, "weekly:{}", names.join(","))
             }
-            Repeat::Monthly(day) => write!(f, "monthly:{day}"),
+            Repeat::Monthly(days) => {
+                let parts: Vec<String> = days.days().map(|d| d.to_string()).collect();
+                write!(f, "monthly:{}", parts.join(","))
+            }
         }
     }
 }
@@ -232,11 +300,13 @@ impl FromStr for Repeat {
         let bad = || BadRepeat(s.to_owned());
         let parsed = match s.split_once(':').ok_or_else(bad)? {
             ("days", n) => n.parse().ok().filter(|n| *n >= 1).map(Repeat::Days),
-            ("monthly", d) => d
-                .parse()
-                .ok()
-                .filter(|d| (1..=31).contains(d))
-                .map(Repeat::Monthly),
+            ("monthly", parts) => {
+                let mut days = Vec::new();
+                for part in parts.split(',') {
+                    days.push(part.parse::<u8>().map_err(|_| bad())?);
+                }
+                MonthlyDays::from_days(days).map(Repeat::Monthly)
+            }
             ("weekly", names) => {
                 let mut days = WeekdaySet::EMPTY;
                 for name in names.split(',') {
@@ -366,6 +436,15 @@ pub struct List {
     /// Tints the list's `#` marker.
     #[serde(default)]
     pub color: Option<ListColor>,
+    /// Optional parent list for one-level nesting in the sidebar.
+    #[serde(default)]
+    pub parent_id: Option<ListId>,
+    /// Pinned in the sidebar's Favorites section.
+    #[serde(default)]
+    pub favorite: bool,
+    /// Custom sort order among siblings (`0` by default; ties break by name, then id).
+    #[serde(default)]
+    pub order: i32,
 }
 
 impl List {
@@ -377,6 +456,9 @@ impl List {
             deleted: false,
             emoji: None,
             color: None,
+            parent_id: None,
+            favorite: false,
+            order: 0,
         }
     }
 
@@ -396,6 +478,9 @@ impl List {
             &self.name,
             self.emoji.as_deref(),
             self.color.map(ListColor::name),
+            self.parent_id,
+            self.favorite,
+            self.order,
         )
     }
 }
@@ -568,6 +653,10 @@ mod tests {
         Repeat::Weekly(set)
     }
 
+    fn monthly(days: &[u8]) -> Repeat {
+        Repeat::Monthly(MonthlyDays::from_days(days.iter().copied()).unwrap())
+    }
+
     #[test]
     fn repeat_wire_strings_round_trip_and_reject_non_canonical_forms() {
         for (repeat, text) in [
@@ -575,7 +664,8 @@ mod tests {
             (Repeat::Days(14), "days:14"),
             (weekly(&[Weekday::Thu, Weekday::Mon]), "weekly:mon,thu"),
             (weekly(&[Weekday::Sun]), "weekly:sun"),
-            (Repeat::Monthly(31), "monthly:31"),
+            (monthly(&[31]), "monthly:31"),
+            (monthly(&[28, 15]), "monthly:15,28"),
         ] {
             assert_eq!(repeat.to_string(), text);
             assert_eq!(text.parse(), Ok(repeat));
@@ -590,8 +680,12 @@ mod tests {
             "weekly:thu,mon",
             "weekly:mon,mon",
             "weekly:Mon",
+            "monthly:",
             "monthly:0",
             "monthly:32",
+            "monthly:28,15",
+            "monthly:15,15",
+            "monthly:05",
             "yearly:1",
         ] {
             assert!(bad.parse::<Repeat>().is_err(), "{bad:?}");
@@ -610,14 +704,22 @@ mod tests {
         assert_eq!(mon_thu.next_after(day(12, 5)), day(12, 7));
         assert_eq!(mon_thu.next_after(day(12, 7)), day(12, 10));
         assert_eq!(weekly(&[Weekday::Sat]).next_after(day(12, 5)), day(12, 12));
-        assert_eq!(Repeat::Monthly(15).next_after(day(12, 5)), day(12, 15));
+        assert_eq!(monthly(&[15]).next_after(day(12, 5)), day(12, 15));
         assert_eq!(
-            Repeat::Monthly(15).next_after(day(12, 15)),
+            monthly(&[15]).next_after(day(12, 15)),
             NaiveDate::from_ymd_opt(2027, 1, 15).unwrap()
         );
-        assert_eq!(Repeat::Monthly(31).next_after(day(1, 31)), day(2, 28));
-        assert_eq!(Repeat::Monthly(31).next_after(day(2, 28)), day(3, 31));
-        assert_eq!(Repeat::Monthly(30).next_after(day(4, 30)), day(5, 30));
+        assert_eq!(monthly(&[31]).next_after(day(1, 31)), day(2, 28));
+        assert_eq!(monthly(&[31]).next_after(day(2, 28)), day(3, 31));
+        assert_eq!(monthly(&[30]).next_after(day(4, 30)), day(5, 30));
+        assert_eq!(monthly(&[15, 28]).next_after(day(12, 5)), day(12, 15));
+        assert_eq!(monthly(&[15, 28]).next_after(day(12, 15)), day(12, 28));
+        assert_eq!(
+            monthly(&[15, 28]).next_after(day(12, 28)),
+            NaiveDate::from_ymd_opt(2027, 1, 15).unwrap()
+        );
+        assert_eq!(monthly(&[30, 31]).next_after(day(1, 31)), day(2, 28));
+        assert_eq!(monthly(&[30, 31]).next_after(day(2, 28)), day(3, 30));
     }
 
     #[test]
@@ -631,10 +733,18 @@ mod tests {
             weekly(&[Weekday::Mon]).first_on_or_after(day(12, 5)),
             day(12, 7)
         );
-        assert_eq!(Repeat::Monthly(5).first_on_or_after(day(12, 5)), day(12, 5));
+        assert_eq!(monthly(&[5]).first_on_or_after(day(12, 5)), day(12, 5));
         assert_eq!(
-            Repeat::Monthly(4).first_on_or_after(day(12, 5)),
+            monthly(&[4]).first_on_or_after(day(12, 5)),
             NaiveDate::from_ymd_opt(2027, 1, 4).unwrap()
+        );
+        assert_eq!(
+            monthly(&[15, 28]).first_on_or_after(day(12, 15)),
+            day(12, 15)
+        );
+        assert_eq!(
+            monthly(&[15, 28]).first_on_or_after(day(12, 16)),
+            day(12, 28)
         );
     }
 
@@ -704,7 +814,7 @@ mod tests {
         let mut b = a.clone();
         b.repeat = Some(Repeat::Days(2));
         let mut c = a.clone();
-        c.repeat = Some(Repeat::Monthly(5));
+        c.repeat = Some(monthly(&[5]));
         for (x, y) in [(&a, &b), (&a, &c), (&b, &c)] {
             assert_eq!(x.clone().merge(y.clone()), y.clone().merge(x.clone()));
         }
@@ -735,6 +845,62 @@ mod tests {
         for (x, y) in [(&a, &b), (&a, &c), (&b, &c)] {
             assert_eq!(x.clone().merge(y.clone()), y.clone().merge(x.clone()));
         }
+    }
+
+    #[test]
+    fn labels_default_empty_normalize_and_break_merge_ties() {
+        let mut a = Task::new(INBOX, "bill");
+        let mut json = serde_json::to_value(&a).unwrap();
+        json.as_object_mut().unwrap().remove("labels");
+        let old: Task = serde_json::from_value(json).unwrap();
+        assert!(old.labels.is_empty());
+
+        a.set_labels([
+            "@Finance".into(),
+            "urgent".into(),
+            "finance".into(),
+            " ".into(),
+        ]);
+        assert_eq!(a.labels, ["Finance", "urgent"]);
+        let back: Task = serde_json::from_value(serde_json::to_value(&a).unwrap()).unwrap();
+        assert_eq!(back, a);
+
+        let mut b = a.clone();
+        b.labels = vec!["work".into()];
+        assert_eq!(a.clone().merge(b.clone()), b.merge(a));
+    }
+
+    #[test]
+    fn list_parent_and_favorite_default_and_break_merge_ties() {
+        let parent = List::new("Personal");
+        let mut child = List::new("Bills");
+        let mut json = serde_json::to_value(&child).unwrap();
+        let obj = json.as_object_mut().unwrap();
+        obj.remove("parent_id");
+        obj.remove("favorite");
+        obj.remove("order");
+        let old: List = serde_json::from_value(json).unwrap();
+        assert_eq!((old.parent_id, old.favorite, old.order), (None, false, 0));
+
+        child.parent_id = Some(parent.id);
+        child.favorite = true;
+        child.order = 20;
+        let back: List = serde_json::from_value(serde_json::to_value(&child).unwrap()).unwrap();
+        assert_eq!(back, child);
+
+        let mut other = child.clone();
+        other.favorite = false;
+        assert_eq!(
+            child.clone().merge(other.clone()),
+            other.merge(child.clone())
+        );
+
+        let mut reordered = child.clone();
+        reordered.order = 10;
+        assert_eq!(
+            child.clone().merge(reordered.clone()),
+            reordered.merge(child)
+        );
     }
 
     #[test]

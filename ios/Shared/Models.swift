@@ -18,6 +18,8 @@ final class TaskItem {
     var deleted: Bool
     /// Nil for tasks made before the field existed. Read it through `createdAt`.
     var createdAtNanos: Int64?
+    /// Newline-separated tags, nil when empty so older SwiftData rows migrate cleanly.
+    var labelsText: String?
 
     init(wire: WireTask) {
         id = wire.id.uuid
@@ -32,6 +34,7 @@ final class TaskItem {
         updatedAtNanos = wire.updatedAt.nanosSinceEpoch
         deleted = wire.deleted
         createdAtNanos = wire.createdAt?.nanosSinceEpoch
+        labelsText = wire.labels.isEmpty ? nil : wire.labels.joined(separator: "\n")
     }
 
     var due: CalendarDay? {
@@ -72,11 +75,16 @@ final class TaskItem {
         set { createdAtNanos = newValue?.nanosSinceEpoch }
     }
 
+    var labels: [String] {
+        get { labelsText?.split(separator: "\n").map(String.init) ?? [] }
+        set { labelsText = newValue.isEmpty ? nil : newValue.joined(separator: "\n") }
+    }
+
     var wire: WireTask {
         WireTask(
             id: WireID(id), listID: WireID(listID), title: title, notes: notes, due: due,
             dueTime: dueTime, priority: priority, done: done, updatedAt: updatedAt, deleted: deleted,
-            recurrence: recurrence, createdAt: createdAt)
+            recurrence: recurrence, labels: labels, createdAt: createdAt)
     }
 
     /// The one way a task becomes done or undone: the app's `TodoStore` and the widget's intent
@@ -115,6 +123,7 @@ final class TaskItem {
         updatedAt = wire.updatedAt
         deleted = wire.deleted
         createdAt = wire.createdAt
+        labels = wire.labels
     }
 }
 
@@ -127,6 +136,9 @@ final class TaskList {
     var emoji: String?
     /// `ListColor.rawValue`; read and write it through `color`.
     var colorName: String?
+    var parentID: UUID?
+    var favorite: Bool = false
+    var order: Int32 = 0
 
     init(wire: WireList) {
         id = wire.id.uuid
@@ -135,6 +147,9 @@ final class TaskList {
         deleted = wire.deleted
         emoji = wire.emoji
         colorName = wire.color?.rawValue
+        parentID = wire.parentID?.uuid
+        favorite = wire.favorite
+        order = wire.order
     }
 
     var color: ListColor? {
@@ -153,7 +168,8 @@ final class TaskList {
     var wire: WireList {
         WireList(
             id: WireID(id), name: name, updatedAt: updatedAt, deleted: deleted,
-            emoji: emoji, color: color)
+            emoji: emoji, color: color, parentID: parentID.map(WireID.init), favorite: favorite,
+            order: order)
     }
 
     func apply(_ wire: WireList) {
@@ -162,5 +178,8 @@ final class TaskList {
         deleted = wire.deleted
         emoji = wire.emoji
         color = wire.color
+        parentID = wire.parentID?.uuid
+        favorite = wire.favorite
+        order = wire.order
     }
 }

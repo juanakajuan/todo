@@ -36,6 +36,14 @@ private enum Order {
         }
     }
 
+    static func compare(_ a: [String], _ b: [String]) -> Int {
+        for (x, y) in zip(a, b) {
+            let r = compare(x, y)
+            if r != 0 { return r }
+        }
+        return compare(a.count, b.count)
+    }
+
     /// The first non-zero comparison, or 0.
     static func first(_ steps: [() -> Int]) -> Int {
         for step in steps {
@@ -61,6 +69,7 @@ extension WireTask {
             { Order.compare(dueTime, other.dueTime) },
             { Order.compare(recurrence?.text, other.recurrence?.text) },
             { Order.compare(createdAt, other.createdAt) },
+            { Order.compare(labels, other.labels) },
         ])
     }
 
@@ -78,6 +87,9 @@ extension WireList {
             { Order.compare(name, other.name) },
             { Order.compare(emoji, other.emoji) },
             { Order.compare(color?.rawValue, other.color?.rawValue) },
+            { Order.compare(parentID, other.parentID) },
+            { Order.compare(favorite, other.favorite) },
+            { Order.compare(order, other.order) },
         ])
     }
 

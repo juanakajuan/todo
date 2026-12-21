@@ -234,16 +234,56 @@ struct WireTask: Equatable, Codable, Sendable {
     var updatedAt: Timestamp
     var deleted: Bool
     var recurrence: Repeat? = nil
+    /// Tags attached to the task; older rows omit the key and decode as empty.
+    var labels: [String] = []
     /// When the task was made, for the "date added" sort. Older rows have none.
     var createdAt: Timestamp? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, title, notes, due, priority, done, deleted
+        case id, title, notes, due, priority, done, deleted, labels
         case recurrence = "repeat"
         case listID = "list_id"
         case dueTime = "due_time"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
+    }
+
+    init(
+        id: WireID, listID: WireID, title: String, notes: String, due: CalendarDay?,
+        dueTime: ClockTime? = nil, priority: Priority, done: Bool, updatedAt: Timestamp,
+        deleted: Bool, recurrence: Repeat? = nil, labels: [String] = [],
+        createdAt: Timestamp? = nil
+    ) {
+        self.id = id
+        self.listID = listID
+        self.title = title
+        self.notes = notes
+        self.due = due
+        self.dueTime = dueTime
+        self.priority = priority
+        self.done = done
+        self.updatedAt = updatedAt
+        self.deleted = deleted
+        self.recurrence = recurrence
+        self.labels = labels
+        self.createdAt = createdAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(WireID.self, forKey: .id)
+        listID = try c.decode(WireID.self, forKey: .listID)
+        title = try c.decode(String.self, forKey: .title)
+        notes = try c.decode(String.self, forKey: .notes)
+        due = try c.decodeIfPresent(CalendarDay.self, forKey: .due)
+        dueTime = try c.decodeIfPresent(ClockTime.self, forKey: .dueTime)
+        priority = try c.decode(Priority.self, forKey: .priority)
+        done = try c.decode(Bool.self, forKey: .done)
+        recurrence = try c.decodeIfPresent(Repeat.self, forKey: .recurrence)
+        labels = try c.decodeIfPresent([String].self, forKey: .labels) ?? []
+        createdAt = try c.decodeIfPresent(Timestamp.self, forKey: .createdAt)
+        updatedAt = try c.decode(Timestamp.self, forKey: .updatedAt)
+        deleted = try c.decode(Bool.self, forKey: .deleted)
     }
 
     /// Writes `due`, `due_time`, `repeat` and `created_at` as explicit nulls, not omitted keys, as Rust does.
@@ -258,6 +298,7 @@ struct WireTask: Equatable, Codable, Sendable {
         try c.encode(priority, forKey: .priority)
         try c.encode(done, forKey: .done)
         try c.encode(recurrence, forKey: .recurrence)
+        try c.encode(labels, forKey: .labels)
         try c.encode(createdAt, forKey: .createdAt)
         try c.encode(updatedAt, forKey: .updatedAt)
         try c.encode(deleted, forKey: .deleted)
@@ -278,15 +319,20 @@ struct WireList: Equatable, Codable, Sendable {
     /// Rows from before issue #27 have neither field, so both decode to nil.
     var emoji: String? = nil
     var color: ListColor? = nil
+    var parentID: WireID? = nil
+    var favorite: Bool = false
+    var order: Int32 = 0
 
     enum CodingKeys: String, CodingKey {
-        case id, name, deleted, emoji, color
+        case id, name, deleted, emoji, color, favorite, order
+        case parentID = "parent_id"
         case updatedAt = "updated_at"
     }
 
     init(
         id: WireID, name: String, updatedAt: Timestamp, deleted: Bool,
-        emoji: String? = nil, color: ListColor? = nil
+        emoji: String? = nil, color: ListColor? = nil,
+        parentID: WireID? = nil, favorite: Bool = false, order: Int32 = 0
     ) {
         self.id = id
         self.name = name
@@ -294,6 +340,9 @@ struct WireList: Equatable, Codable, Sendable {
         self.deleted = deleted
         self.emoji = emoji
         self.color = color
+        self.parentID = parentID
+        self.favorite = favorite
+        self.order = order
     }
 
     init(from decoder: Decoder) throws {
@@ -304,6 +353,9 @@ struct WireList: Equatable, Codable, Sendable {
         deleted = try c.decode(Bool.self, forKey: .deleted)
         emoji = try c.decodeIfPresent(String.self, forKey: .emoji)
         color = try c.decodeIfPresent(ListColor.self, forKey: .color)
+        parentID = try c.decodeIfPresent(WireID.self, forKey: .parentID)
+        favorite = try c.decodeIfPresent(Bool.self, forKey: .favorite) ?? false
+        order = try c.decodeIfPresent(Int32.self, forKey: .order) ?? 0
     }
 }
 
